@@ -68,9 +68,9 @@ struct BeautySettings: Equatable {
 
     // Shape tab (Vivo-style independent controls)
     /// 0.0 ... 1.0 Thin face — narrows face smoothly from both sides (cheeks & temples)
-    var thinFace: Float = 0.30
+    var thinFace: Float = 0.02
     /// 0.0 ... 1.0 Face reshape — sculpts jawline & lower cheeks into a crisp V-line
-    var faceReshape: Float = 0.35
+    var faceReshape: Float = 0.02
     /// -1.0 ... 1.0 Jaw / Chin — negative elongates chin, positive lifts & shortens chin
     var jaw: Float = 0.0
     /// 0.0 ... 1.0 Eye enlarge (via Vision landmarks)
@@ -89,8 +89,8 @@ struct BeautySettings: Equatable {
         whitening = 0.25
         rosyTone = 0.15
         detailSharpen = 0.50
-        thinFace = 0.30
-        faceReshape = 0.35
+        thinFace = 0.02
+        faceReshape = 0.02
         jaw = 0.0
         eyeEnlarge = 0.15
         noseSlim = 0.15

@@ -348,6 +348,56 @@ final class BeautyMetalEngine {
         float3 result = center;
 
         if (skinMask > 0.01 && (params.smoothAmount > 0.005 || params.blemishAmount > 0.005)) {
+            // 2a. Real Blemish Removal using a wider skin-ONLY healthy neighborhood reference
+            // (avoids the bilateral Catch-22 so dark spots, acne marks & red pimples are actually detected)
+            if (params.blemishAmount > 0.005) {
+                float3 refSkinSum = float3(0.0);
+                float refWeightSum = 0.0;
+                float rInner = 3.2 * resScale;
+                float rOuter = 6.4 * resScale;
+
+                for (int i = 0; i < 8; i++) {
+                    float3 s1 = inTex.sample(s, p + ring1[i] * rInner).rgb;
+                    float w1s = computeSkinMask(s1);
+                    refSkinSum += s1 * w1s;
+                    refWeightSum += w1s;
+
+                    float2 rotDir = float2(
+                        ring1[i].x * 0.9239 - ring1[i].y * 0.3827,
+                        ring1[i].x * 0.3827 + ring1[i].y * 0.9239
+                    );
+                    float3 s2 = inTex.sample(s, p + rotDir * rOuter).rgb;
+                    float w2s = computeSkinMask(s2);
+                    refSkinSum += s2 * w2s;
+                    refWeightSum += w2s;
+                }
+
+                if (refWeightSum > 1.5) {
+                    float3 refSkin = refSkinSum / refWeightSum;
+                    float cy = luma(center);
+                    float ry = luma(refSkin);
+
+                    // Dark spots / acne marks / under-eye shadows
+                    float darkDeficit = ry - cy;
+                    float darkSpot = smoothstep(0.010, 0.085, darkDeficit) * (1.0 - smoothstep(0.24, 0.40, darkDeficit));
+
+                    // Red pimples / blotchy irritation
+                    float centerRedness = center.r - center.g;
+                    float refRedness = refSkin.r - refSkin.g;
+                    float redExcess = centerRedness - refRedness;
+                    float redSpot = smoothstep(0.012, 0.075, redExcess) * (1.0 - smoothstep(0.22, 0.36, redExcess));
+
+                    // Combined spot strength + gentle overall tone evening at higher slider values
+                    float blemishMask = clamp(max(darkSpot, redSpot) + 0.28 * params.blemishAmount, 0.0, 1.0);
+                    float blemishBlend = clamp(blemishMask * params.blemishAmount * 0.92 * skinMask, 0.0, 0.90);
+                    center = mix(center, refSkin, blemishBlend);
+                }
+            }
+
+            // 2b. Two-ring edge-preserving bilateral filter (runs on blemish-cleaned skin)
+            bilateralSum = center;
+            weightSum = 1.0;
+
             for (int i = 0; i < 8; i++) {
                 float3 c1 = inTex.sample(s, p + ring1[i] * stepR).rgb;
                 float3 d1 = c1 - center;
@@ -367,16 +417,6 @@ final class BeautyMetalEngine {
             }
 
             float3 smoothed = bilateralSum / weightSum;
-
-            if (params.blemishAmount > 0.005) {
-                float cy = luma(center);
-                float sy = luma(smoothed);
-                float spotDeficit = sy - cy;
-                float spotMask = smoothstep(0.012, 0.075, spotDeficit) * (1.0 - smoothstep(0.16, 0.28, spotDeficit));
-                float blemishBlend = clamp(spotMask * params.blemishAmount * 1.15, 0.0, 0.90);
-                smoothed = mix(smoothed, max(smoothed, center + (smoothed - center) * 1.15), blemishBlend);
-                center = mix(center, smoothed, blemishBlend * 0.7);
-            }
 
             float smoothFactor = clamp(params.smoothAmount * 0.90 * skinMask, 0.0, 0.92);
             result = mix(center, smoothed, smoothFactor);

@@ -221,11 +221,11 @@ struct ContentView: View {
                 beautySlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
                 beautySlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
             } else {
-                beautySlider(title: "Thin face", value: $camera.beautySettings.thinFace)
-                beautySlider(title: "Reshape", value: $camera.beautySettings.faceReshape)
+                beautySlider(title: "Thin face", value: $camera.beautySettings.thinFace, range: 0...0.04)
+                beautySlider(title: "Reshape", value: $camera.beautySettings.faceReshape, range: 0...0.04)
                 beautySlider(title: "Jaw", value: $camera.beautySettings.jaw, range: -1...1)
-                beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge)
-                beautySlider(title: "Nose", value: $camera.beautySettings.noseSlim)
+                beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge, range: 0...0.15)
+                beautySlider(title: "Nose", value: $camera.beautySettings.noseSlim, range: 0...0.15)
             }
         }
         .padding(14)
@@ -276,7 +276,7 @@ struct ContentView: View {
             Slider(value: value, in: range)
                 .tint(.pink)
 
-            Text("\(Int(value.wrappedValue * 100))")
+            Text("\(Int((value.wrappedValue * 100).rounded()))")
                 .font(.caption2.monospacedDigit())
                 .foregroundColor(.white.opacity(0.85))
                 .frame(width: 34, alignment: .trailing)
