@@ -1,9 +1,15 @@
 import SwiftUI
 
 struct ContentView: View {
+    private enum BeautyTab: String, CaseIterable {
+        case skin = "Skin"
+        case shape = "Shape"
+    }
+
     @StateObject private var camera = CameraManager()
     @State private var showBeautyPanel = false
     @State private var showFiltersPanel = false
+    @State private var selectedBeautyTab: BeautyTab = .shape
     @State private var shutterFlash = false
     @State private var focusPoint: CGPoint?
 
@@ -171,18 +177,32 @@ struct ContentView: View {
     }
 
     private var beautyControlsPanel: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text("Face Beauty")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
+        VStack(spacing: 9) {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    ForEach(BeautyTab.allCases, id: \.self) { tab in
+                        Button {
+                            selectedBeautyTab = tab
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(selectedBeautyTab == tab ? .black : .white.opacity(0.85))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(
+                                    selectedBeautyTab == tab ? Color.white : Color.white.opacity(0.14),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                }
                 Spacer()
                 // Hold to compare Original (no beauty) vs Beauty
                 Text("Compare")
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(.white.opacity(0.85))
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .background(.white.opacity(0.18), in: Capsule())
                     .onLongPressGesture(minimumDuration: 0, maximumDistance: 40, pressing: { isPressing in
                         camera.beautySettings.isEnabled = !isPressing
@@ -194,16 +214,22 @@ struct ContentView: View {
                 .foregroundColor(.pink)
             }
 
-            beautySlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
-            beautySlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
-            beautySlider(title: "Bright", value: $camera.beautySettings.whitening)
-            beautySlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
-            beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge)
-            beautySlider(title: "Slim", value: $camera.beautySettings.faceSlim)
-            beautySlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
+            if selectedBeautyTab == .skin {
+                beautySlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
+                beautySlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
+                beautySlider(title: "Bright", value: $camera.beautySettings.whitening)
+                beautySlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
+                beautySlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
+            } else {
+                beautySlider(title: "Thin face", value: $camera.beautySettings.thinFace)
+                beautySlider(title: "Reshape", value: $camera.beautySettings.faceReshape)
+                beautySlider(title: "Jaw", value: $camera.beautySettings.jaw, range: -1...1)
+                beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge)
+                beautySlider(title: "Nose", value: $camera.beautySettings.noseSlim)
+            }
         }
         .padding(14)
-        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var filtersPanel: some View {
@@ -240,20 +266,20 @@ struct ContentView: View {
         }
     }
 
-    private func beautySlider(title: String, value: Binding<Float>) -> some View {
+    private func beautySlider(title: String, value: Binding<Float>, range: ClosedRange<Float> = 0...1) -> some View {
         HStack(spacing: 10) {
             Text(title)
                 .font(.caption2.weight(.medium))
                 .foregroundColor(.white.opacity(0.92))
-                .frame(width: 50, alignment: .leading)
+                .frame(width: 58, alignment: .leading)
 
-            Slider(value: value, in: 0...1)
+            Slider(value: value, in: range)
                 .tint(.pink)
 
             Text("\(Int(value.wrappedValue * 100))")
                 .font(.caption2.monospacedDigit())
                 .foregroundColor(.white.opacity(0.85))
-                .frame(width: 28, alignment: .trailing)
+                .frame(width: 34, alignment: .trailing)
         }
     }
 

@@ -67,10 +67,14 @@ final class FaceBeautyProcessor {
                 blemishAmount: settings.blemishRemoval,
                 whitenAmount: settings.whitening,
                 rosyAmount: settings.rosyTone,
+                thinFaceAmount: settings.thinFace,
+                faceReshapeAmount: settings.faceReshape,
+                jawAmount: settings.jaw,
                 eyeEnlargeAmount: settings.eyeEnlarge,
-                faceSlimAmount: settings.faceSlim,
+                noseSlimAmount: settings.noseSlim,
                 detailAmount: settings.detailSharpen,
-                pad0: 0
+                pad0: 0,
+                pad1: 0
             )
 
             if let beautyOut = engine.process(ciImage: output, ciContext: context, faces: lastFaces, params: params) {
@@ -117,6 +121,7 @@ final class FaceBeautyProcessor {
             let leftBrowPt = centroid(of: landmarks?.leftEyebrow, in: faceRect)
             let rightBrowPt = centroid(of: landmarks?.rightEyebrow, in: faceRect)
             let lipsPt = centroid(of: landmarks?.outerLips ?? landmarks?.innerLips, in: faceRect)
+            let nosePt = centroid(of: landmarks?.nose, in: faceRect)
 
             // Compute head-roll-aware axes from eyes (falls back to upright)
             var faceRight = SIMD2<Float>(1, 0)
@@ -183,6 +188,7 @@ final class FaceBeautyProcessor {
                 leftBrow: leftBrowPt ?? .zero,
                 rightBrow: rightBrowPt ?? .zero,
                 lips: lipsPt ?? .zero,
+                nose: nosePt ?? .zero,
                 leftCheek: leftCheek,
                 rightCheek: rightCheek,
                 leftJaw: leftJaw,
@@ -193,7 +199,9 @@ final class FaceBeautyProcessor {
                 hasLeftBrow: leftBrowPt != nil ? 1.0 : 0.0,
                 hasRightBrow: rightBrowPt != nil ? 1.0 : 0.0,
                 hasLips: lipsPt != nil ? 1.0 : 0.0,
-                pad0: 0.0
+                hasNose: nosePt != nil ? 1.0 : 0.0,
+                pad0: 0.0,
+                pad1: 0.0
             )
         }
     }

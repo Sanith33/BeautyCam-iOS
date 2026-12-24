@@ -53,7 +53,9 @@ enum CameraFilterPreset: String, CaseIterable, Identifiable {
 /// Real-time Face Beauty parameters applied to BOTH Front and Back cameras.
 struct BeautySettings: Equatable {
     var isEnabled: Bool = true
-    /// 0.0 ... 1.0 edge-preserving skin smoothing intensity
+
+    // Skin tab
+    /// 0.0 ... 1.0 edge-preserving skin smoothing (bilateral filter)
     var skinSmoothing: Float = 0.55
     /// 0.0 ... 1.0 face blemish & spot removal
     var blemishRemoval: Float = 0.45
@@ -61,15 +63,23 @@ struct BeautySettings: Equatable {
     var whitening: Float = 0.25
     /// 0.0 ... 1.0 rosy / warm peach skin tone
     var rosyTone: Float = 0.15
-    /// 0.0 ... 1.0 subtle eye enlargement (via Vision landmarks)
-    var eyeEnlarge: Float = 0.15
-    /// 0.0 ... 1.0 Vivo-style directional face slimming & V-jawline
-    var faceSlim: Float = 0.35
     /// 0.0 ... 1.0 crisp detail & texture preservation (eyes, brows, beard, hair)
     var detailSharpen: Float = 0.50
-    /// Selected color filter preset (from APK LUTs)
+
+    // Shape tab (Vivo-style independent controls)
+    /// 0.0 ... 1.0 Thin face — narrows face smoothly from both sides (cheeks & temples)
+    var thinFace: Float = 0.30
+    /// 0.0 ... 1.0 Face reshape — sculpts jawline & lower cheeks into a crisp V-line
+    var faceReshape: Float = 0.35
+    /// -1.0 ... 1.0 Jaw / Chin — negative elongates chin, positive lifts & shortens chin
+    var jaw: Float = 0.0
+    /// 0.0 ... 1.0 Eye enlarge (via Vision landmarks)
+    var eyeEnlarge: Float = 0.15
+    /// 0.0 ... 1.0 Nose slim (via Vision nose landmark)
+    var noseSlim: Float = 0.15
+
+    // Filter tab
     var filter: CameraFilterPreset = .normal
-    /// 0.0 ... 1.0 filter LUT strength
     var filterIntensity: Float = 0.85
 
     mutating func reset() {
@@ -78,9 +88,12 @@ struct BeautySettings: Equatable {
         blemishRemoval = 0.45
         whitening = 0.25
         rosyTone = 0.15
-        eyeEnlarge = 0.15
-        faceSlim = 0.35
         detailSharpen = 0.50
+        thinFace = 0.30
+        faceReshape = 0.35
+        jaw = 0.0
+        eyeEnlarge = 0.15
+        noseSlim = 0.15
         filter = .normal
         filterIntensity = 0.85
     }
