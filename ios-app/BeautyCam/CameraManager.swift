@@ -27,8 +27,8 @@ final class CameraManager: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private let sessionQueue = DispatchQueue(label: "com.beautycam.session", qos: .userInteractive)
     private let processingQueue = DispatchQueue(label: "com.beautycam.processing", qos: .userInteractive)
-    private let beautyProcessor = FaceBeautyProcessor()
-    private var activeBeautySettings = BeautySettings()
+    nonisolated(unsafe) private let beautyProcessor = FaceBeautyProcessor()
+    nonisolated(unsafe) private var activeBeautySettings = BeautySettings()
     private var currentDeviceInput: AVCaptureDeviceInput?
     private var isConfigured = false
 

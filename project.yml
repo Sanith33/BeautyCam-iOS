@@ -26,6 +26,5 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.beautycam.ios
         INFOPLIST_FILE: ios-app/BeautyCam/Info.plist
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_BITCODE: false
         GENERATE_INFOPLIST_FILE: false
