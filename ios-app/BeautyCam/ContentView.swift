@@ -223,7 +223,7 @@ struct ContentView: View {
             } else {
                 beautySlider(title: "Thin face", value: $camera.beautySettings.thinFace, range: 0...0.04)
                 beautySlider(title: "Reshape", value: $camera.beautySettings.faceReshape, range: 0...0.04)
-                beautySlider(title: "Jaw", value: $camera.beautySettings.jaw, range: -1...1)
+                beautySlider(title: "Jaw", value: $camera.beautySettings.jaw, range: -0.02...0.02)
                 beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge, range: 0...0.15)
                 beautySlider(title: "Nose", value: $camera.beautySettings.noseSlim, range: 0...0.15)
             }
