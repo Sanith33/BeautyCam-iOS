@@ -172,11 +172,21 @@ struct ContentView: View {
 
     private var beautyControlsPanel: some View {
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 12) {
                 Text("Face Beauty")
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.white)
                 Spacer()
+                // Hold to compare Original (no beauty) vs Beauty
+                Text("Compare")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.85))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .onLongPressGesture(minimumDuration: 0, maximumDistance: 40, pressing: { isPressing in
+                        camera.beautySettings.isEnabled = !isPressing
+                    }, perform: {})
                 Button("Reset") {
                     camera.beautySettings.reset()
                 }

@@ -53,20 +53,20 @@ enum CameraFilterPreset: String, CaseIterable, Identifiable {
 /// Real-time Face Beauty parameters applied to BOTH Front and Back cameras.
 struct BeautySettings: Equatable {
     var isEnabled: Bool = true
-    /// 0.0 ... 1.0 skin smoothing intensity
+    /// 0.0 ... 1.0 edge-preserving skin smoothing intensity
     var skinSmoothing: Float = 0.55
-    /// 0.0 ... 1.0 face blemish & spot removal (median-filter skin cleanup)
+    /// 0.0 ... 1.0 face blemish & spot removal
     var blemishRemoval: Float = 0.45
-    /// 0.0 ... 1.0 skin brightening / whitening
+    /// 0.0 ... 1.0 skin-only brightening / whitening
     var whitening: Float = 0.25
-    /// 0.0 ... 1.0 rosy / ruddy skin tone warmth
-    var rosyTone: Float = 0.20
+    /// 0.0 ... 1.0 rosy / warm peach skin tone
+    var rosyTone: Float = 0.15
     /// 0.0 ... 1.0 subtle eye enlargement (via Vision landmarks)
     var eyeEnlarge: Float = 0.15
-    /// 0.0 ... 1.0 subtle face slimming / contour (via Vision landmarks)
-    var faceSlim: Float = 0.15
-    /// 0.0 ... 1.0 detail preservation sharpen (eyes, brows, hair)
-    var detailSharpen: Float = 0.25
+    /// 0.0 ... 1.0 Vivo-style directional face slimming & V-jawline
+    var faceSlim: Float = 0.35
+    /// 0.0 ... 1.0 crisp detail & texture preservation (eyes, brows, beard, hair)
+    var detailSharpen: Float = 0.50
     /// Selected color filter preset (from APK LUTs)
     var filter: CameraFilterPreset = .normal
     /// 0.0 ... 1.0 filter LUT strength
@@ -77,10 +77,10 @@ struct BeautySettings: Equatable {
         skinSmoothing = 0.55
         blemishRemoval = 0.45
         whitening = 0.25
-        rosyTone = 0.20
+        rosyTone = 0.15
         eyeEnlarge = 0.15
-        faceSlim = 0.15
-        detailSharpen = 0.25
+        faceSlim = 0.35
+        detailSharpen = 0.50
         filter = .normal
         filterIntensity = 0.85
     }

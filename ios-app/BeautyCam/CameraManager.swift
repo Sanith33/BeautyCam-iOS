@@ -276,17 +276,19 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let settings = activeBeautySettings
-        let processed = beautyProcessor.process(image: ciImage, settings: settings, isStillCapture: false)
+        autoreleasepool {
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+            let settings = activeBeautySettings
+            let processed = beautyProcessor.process(image: ciImage, settings: settings, isStillCapture: false)
 
-        guard let cgImage = beautyProcessor.context.createCGImage(processed, from: processed.extent) else {
-            return
-        }
-        let uiImage = UIImage(cgImage: cgImage)
-        DispatchQueue.main.async { [weak self] in
-            self?.previewImage = uiImage
+            guard let cgImage = beautyProcessor.context.createCGImage(processed, from: processed.extent) else {
+                return
+            }
+            let uiImage = UIImage(cgImage: cgImage)
+            DispatchQueue.main.async { [weak self] in
+                self?.previewImage = uiImage
+            }
         }
     }
 }
