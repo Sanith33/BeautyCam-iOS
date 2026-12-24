@@ -1,0 +1,51 @@
+name: Build iOS BeautyCam IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build unsigned Release app for iPhone (arm64)
+        run: |
+          xcodebuild \
+            -project BeautyCam.xcodeproj \
+            -scheme BeautyCam \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          cp -r build/DerivedData/Build/Products/Release-iphoneos/BeautyCam.app build/Payload/
+          cd build
+          zip -r BeautyCam.ipa Payload
+
+      - name: Upload BeautyCam.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BeautyCam-Unsigned-IPA
+          path: build/BeautyCam.ipa
+          retention-days: 30

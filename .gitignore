@@ -1,0 +1,10 @@
+# Ignore large APK source file (over GitHub 100MB limit)
+base.apk
+*.apk
+
+# Xcode / build artifacts
+build/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+.DS_Store
