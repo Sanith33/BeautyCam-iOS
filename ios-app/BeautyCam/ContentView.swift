@@ -184,6 +184,7 @@ struct ContentView: View {
                 .foregroundColor(.pink)
             }
 
+            beautySlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
             beautySlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
             beautySlider(title: "Bright", value: $camera.beautySettings.whitening)
             beautySlider(title: "Rosy", value: $camera.beautySettings.rosyTone)

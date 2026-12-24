@@ -55,6 +55,8 @@ struct BeautySettings: Equatable {
     var isEnabled: Bool = true
     /// 0.0 ... 1.0 skin smoothing intensity
     var skinSmoothing: Float = 0.55
+    /// 0.0 ... 1.0 face blemish & spot removal (median-filter skin cleanup)
+    var blemishRemoval: Float = 0.45
     /// 0.0 ... 1.0 skin brightening / whitening
     var whitening: Float = 0.25
     /// 0.0 ... 1.0 rosy / ruddy skin tone warmth
@@ -73,6 +75,7 @@ struct BeautySettings: Equatable {
     mutating func reset() {
         isEnabled = true
         skinSmoothing = 0.55
+        blemishRemoval = 0.45
         whitening = 0.25
         rosyTone = 0.20
         eyeEnlarge = 0.15

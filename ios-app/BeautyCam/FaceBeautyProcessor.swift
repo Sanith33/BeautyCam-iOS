@@ -67,6 +67,22 @@ final class FaceBeautyProcessor {
                 output = applyFaceReshape(to: output, faces: lastFaces, settings: settings, extent: extent)
             }
 
+            // 1a-ii. Face Blemish Removal (median filter removes isolated spots/acne without smearing edges)
+            if settings.blemishRemoval > 0.01 {
+                let cleaned = applyBlemishRemoval(to: output, amount: settings.blemishRemoval, extent: extent)
+                if !lastFaces.isEmpty {
+                    let mask = makeFaceMask(for: lastFaces.map(\.boundingBox), extent: extent)
+                    output = blend(foreground: cleaned, background: output, mask: mask, extent: extent)
+                } else {
+                    output = blendWithOpacity(
+                        foreground: cleaned,
+                        background: output,
+                        opacity: settings.blemishRemoval * 0.45,
+                        extent: extent
+                    )
+                }
+            }
+
             // 1b. Skin Smoothing (soft radial face-masked bilateral-style blend)
             if settings.skinSmoothing > 0.01 {
                 let smoothed = applySkinSmoothing(to: output, amount: settings.skinSmoothing, extent: extent)
@@ -248,6 +264,27 @@ final class FaceBeautyProcessor {
         }
 
         return result.cropped(to: extent)
+    }
+
+    private func applyBlemishRemoval(to image: CIImage, amount: Float, extent: CGRect) -> CIImage {
+        let median = CIFilter.median()
+        median.inputImage = image.clampedToExtent()
+        guard let medianOut = median.outputImage?.cropped(to: extent) else {
+            return image
+        }
+
+        // Light bilateral-like blend so blemishes vanish while keeping natural pores
+        let blur = CIFilter.gaussianBlur()
+        blur.inputImage = medianOut.clampedToExtent()
+        blur.radius = extent.width > 1600 ? 2.2 : 1.0
+        let softened = blur.outputImage?.cropped(to: extent) ?? medianOut
+
+        return blendWithOpacity(
+            foreground: softened,
+            background: image,
+            opacity: min(0.88, amount * 0.85),
+            extent: extent
+        )
     }
 
     private func applySkinSmoothing(to image: CIImage, amount: Float, extent: CGRect) -> CIImage {
