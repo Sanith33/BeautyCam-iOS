@@ -1,6 +1,6 @@
 import Foundation
 
-/// Color filter presets inspired by the reverse-engineered APK filter set.
+/// All 18 real 512x512 LUT color filters extracted from base.apk, plus Original.
 enum CameraFilterPreset: String, CaseIterable, Identifiable {
     case normal = "Original"
     case portrait = "Portrait"
@@ -12,31 +12,73 @@ enum CameraFilterPreset: String, CaseIterable, Identifiable {
     case fog = "Fog"
     case snow = "Snow"
     case night = "Night"
+    case vintage1970 = "1970"
+    case chaplin = "Chaplin"
+    case food = "Food"
+    case jerusalem = "Jerusalem"
+    case marca = "Marca"
+    case sandbeach = "Beach"
+    case sky = "Sky"
+    case xiaoquan = "Xiaoquan"
+    case yummy = "Yummy"
 
     var id: String { rawValue }
+
+    /// Filename (without .png) inside `LUTs/` bundle folder.
+    var lutResourceName: String? {
+        switch self {
+        case .normal: return nil
+        case .portrait: return "filter_portrait"
+        case .mint: return "filter_mint"
+        case .grapefruit: return "filter_grapefruit"
+        case .sunset: return "filter_sunset"
+        case .champagne: return "filter_champagne"
+        case .retro: return "filter_retro"
+        case .fog: return "filter_fog"
+        case .snow: return "filter_snow"
+        case .night: return "filter_night"
+        case .vintage1970: return "filter_1970"
+        case .chaplin: return "filter_chaplin"
+        case .food: return "filter_food"
+        case .jerusalem: return "filter_jerusalem"
+        case .marca: return "filter_marca"
+        case .sandbeach: return "filter_sandbeach"
+        case .sky: return "filter_sky"
+        case .xiaoquan: return "filter_xiaoquan"
+        case .yummy: return "filter_yummy"
+        }
+    }
 }
 
-/// Real-time Face Beauty parameters applied to both Front and Back cameras.
-/// Modeled after the APK's beauty pipeline (skin smoothing, whitening, rosy/ruddy tone, sharpening).
+/// Real-time Face Beauty parameters applied to BOTH Front and Back cameras.
 struct BeautySettings: Equatable {
     var isEnabled: Bool = true
-    /// 0.0 (off) ... 1.0 (max smoothing)
+    /// 0.0 ... 1.0 skin smoothing intensity
     var skinSmoothing: Float = 0.55
-    /// 0.0 (off) ... 1.0 (max brightening/whitening)
+    /// 0.0 ... 1.0 skin brightening / whitening
     var whitening: Float = 0.25
-    /// 0.0 (off) ... 1.0 (max rosy/ruddy warmth)
+    /// 0.0 ... 1.0 rosy / ruddy skin tone warmth
     var rosyTone: Float = 0.20
-    /// 0.0 (off) ... 1.0 (subtle detail preservation after smoothing)
+    /// 0.0 ... 1.0 subtle eye enlargement (via Vision landmarks)
+    var eyeEnlarge: Float = 0.15
+    /// 0.0 ... 1.0 subtle face slimming / contour (via Vision landmarks)
+    var faceSlim: Float = 0.15
+    /// 0.0 ... 1.0 detail preservation sharpen (eyes, brows, hair)
     var detailSharpen: Float = 0.25
-    /// Selected color filter preset
+    /// Selected color filter preset (from APK LUTs)
     var filter: CameraFilterPreset = .normal
+    /// 0.0 ... 1.0 filter LUT strength
+    var filterIntensity: Float = 0.85
 
     mutating func reset() {
+        isEnabled = true
         skinSmoothing = 0.55
         whitening = 0.25
         rosyTone = 0.20
+        eyeEnlarge = 0.15
+        faceSlim = 0.15
         detailSharpen = 0.25
         filter = .normal
-        isEnabled = true
+        filterIntensity = 0.85
     }
 }

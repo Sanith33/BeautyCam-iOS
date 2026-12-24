@@ -13,18 +13,27 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGNING_ALLOWED: false
     CODE_SIGNING_REQUIRED: false
-    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_IDENTITY: ""
 targets:
   BeautyCam:
     type: application
     platform: iOS
     sources:
       - path: ios-app/BeautyCam
-    info:
-      path: ios-app/BeautyCam/Info.plist
+        excludes:
+          - "Info.plist"
+          - "LUTs"
+      - path: ios-app/BeautyCam/LUTs
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.beautycam.ios
         INFOPLIST_FILE: ios-app/BeautyCam/Info.plist
-        ENABLE_BITCODE: false
         GENERATE_INFOPLIST_FILE: false
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: true
+        ENABLE_BITCODE: false
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "2"

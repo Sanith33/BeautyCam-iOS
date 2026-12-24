@@ -2,77 +2,126 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
-    @State private var showBeautyPanel = true
+    @State private var showBeautyPanel = false
     @State private var showFiltersPanel = false
     @State private var shutterFlash = false
+    @State private var focusPoint: CGPoint?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            // Live Camera Preview
-            if let image = camera.previewImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
-            } else if camera.permissionDenied {
-                VStack(spacing: 12) {
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 40))
-                        .foregroundColor(.white.opacity(0.8))
-                    Text("Camera access is required")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                    Text("Enable Camera permission in iPhone Settings.")
-                        .font(.subheadline)
-                        .foregroundColor(.white.opacity(0.7))
+                // Live Camera Preview (full-bleed without pushing controls off-screen)
+                if let image = camera.previewImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { location in
+                            let normalized = CGPoint(
+                                x: max(0, min(1, location.y / max(1, geo.size.height))),
+                                y: max(0, min(1, 1.0 - location.x / max(1, geo.size.width)))
+                            )
+                            camera.focus(at: normalized)
+                            focusPoint = location
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                                if focusPoint == location {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        focusPoint = nil
+                                    }
+                                }
+                            }
+                        }
+                } else if camera.permissionDenied {
+                    VStack(spacing: 14) {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 44))
+                            .foregroundColor(.white.opacity(0.85))
+                        Text("Camera Access Required")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                        Text("Allow Camera permission in iPhone Settings to use Face Beauty.")
+                            .font(.subheadline)
+                            .foregroundColor(.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 36)
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Color.white, in: Capsule())
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .tint(.white)
+                        Text("Starting Camera...")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.75))
+                    }
                 }
-            } else {
-                ProgressView()
-                    .tint(.white)
-            }
 
-            // Shutter Flash Effect
-            if shutterFlash {
-                Color.white
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-            }
+                // Focus Reticle
+                if let pt = focusPoint {
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(Color.yellow, lineWidth: 1.5)
+                        .frame(width: 68, height: 68)
+                        .position(pt)
+                        .transition(.scale.combined(with: .opacity))
+                }
 
-            // Top & Bottom Controls Overlay
-            VStack {
-                topBar
-
-                Spacer()
-
-                if camera.showSaveToast, let msg = camera.statusMessage {
-                    Text(msg)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 8)
+                // Shutter Flash Effect
+                if shutterFlash {
+                    Color.white
+                        .ignoresSafeArea()
                         .transition(.opacity)
                 }
 
-                if showBeautyPanel {
-                    beautyControlsPanel
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                // Controls Overlay
+                VStack(spacing: 0) {
+                    topBar
+                        .padding(.top, max(8, geo.safeAreaInsets.top + 4))
 
-                if showFiltersPanel {
-                    filterStrip
-                        .padding(.bottom, 10)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                    Spacer()
 
-                bottomControls
-                    .padding(.bottom, 26)
+                    if camera.showSaveToast, let msg = camera.statusMessage {
+                        Text(msg)
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, 10)
+                            .transition(.opacity)
+                    }
+
+                    if showBeautyPanel {
+                        beautyControlsPanel
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if showFiltersPanel {
+                        filtersPanel
+                            .padding(.bottom, 12)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    bottomControls
+                        .padding(.bottom, max(20, geo.safeAreaInsets.bottom + 8))
+                }
             }
+            .ignoresSafeArea()
         }
         .onAppear {
             camera.start()
@@ -88,24 +137,23 @@ struct ContentView: View {
                 camera.toggleFlash()
             } label: {
                 Image(systemName: camera.isFlashOn ? "bolt.fill" : "bolt.slash.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(camera.isFlashOn ? .yellow : .white)
-                    .frame(width: 42, height: 42)
-                    .background(.black.opacity(0.35), in: Circle())
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.4), in: Circle())
             }
             .opacity(camera.currentPosition == .back ? 1.0 : 0.35)
             .disabled(camera.currentPosition == .front)
 
             Spacer()
 
-            // Active Camera Badge (Front / Back)
             Text(camera.currentPosition == .front ? "FRONT • BEAUTY" : "BACK • BEAUTY")
                 .font(.caption2.weight(.bold))
                 .tracking(0.8)
                 .foregroundColor(.white)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(.black.opacity(0.35), in: Capsule())
+                .background(.black.opacity(0.4), in: Capsule())
 
             Spacer()
 
@@ -113,18 +161,17 @@ struct ContentView: View {
                 camera.beautySettings.isEnabled.toggle()
             } label: {
                 Image(systemName: camera.beautySettings.isEnabled ? "sparkles" : "sparkles.slash")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(camera.beautySettings.isEnabled ? .pink : .white.opacity(0.6))
-                    .frame(width: 42, height: 42)
-                    .background(.black.opacity(0.35), in: Circle())
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.4), in: Circle())
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 12)
     }
 
     private var beautyControlsPanel: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack {
                 Text("Face Beauty")
                     .font(.caption.weight(.semibold))
@@ -140,57 +187,73 @@ struct ContentView: View {
             beautySlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
             beautySlider(title: "Bright", value: $camera.beautySettings.whitening)
             beautySlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
+            beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge)
+            beautySlider(title: "Slim", value: $camera.beautySettings.faceSlim)
             beautySlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
         }
         .padding(14)
-        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var filtersPanel: some View {
+        VStack(spacing: 10) {
+            if camera.beautySettings.filter != .normal {
+                beautySlider(title: "Strength", value: $camera.beautySettings.filterIntensity)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 16)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CameraFilterPreset.allCases) { preset in
+                        let isSelected = camera.beautySettings.filter == preset
+                        Button {
+                            camera.beautySettings.filter = preset
+                        } label: {
+                            Text(preset.rawValue)
+                                .font(.caption.weight(isSelected ? .bold : .medium))
+                                .foregroundColor(isSelected ? .black : .white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(
+                                    isSelected ? Color.white : Color.black.opacity(0.55),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
     }
 
     private func beautySlider(title: String, value: Binding<Float>) -> some View {
         HStack(spacing: 10) {
             Text(title)
                 .font(.caption2.weight(.medium))
-                .foregroundColor(.white.opacity(0.9))
-                .frame(width: 48, alignment: .leading)
+                .foregroundColor(.white.opacity(0.92))
+                .frame(width: 50, alignment: .leading)
 
             Slider(value: value, in: 0...1)
                 .tint(.pink)
 
             Text("\(Int(value.wrappedValue * 100))")
                 .font(.caption2.monospacedDigit())
-                .foregroundColor(.white.opacity(0.8))
+                .foregroundColor(.white.opacity(0.85))
                 .frame(width: 28, alignment: .trailing)
-        }
-    }
-
-    private var filterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(CameraFilterPreset.allCases) { preset in
-                    let isSelected = camera.beautySettings.filter == preset
-                    Button {
-                        camera.beautySettings.filter = preset
-                    } label: {
-                        Text(preset.rawValue)
-                            .font(.caption.weight(isSelected ? .bold : .medium))
-                            .foregroundColor(isSelected ? .black : .white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                isSelected ? Color.white : Color.black.opacity(0.45),
-                                in: Capsule()
-                            )
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
         }
     }
 
     private var bottomControls: some View {
         HStack(spacing: 0) {
-            // Latest Saved Photo Thumbnail
-            Group {
+            // Latest Saved Photo Thumbnail (tap to open Photos app)
+            Button {
+                if let url = URL(string: "photos-redirect://") {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
                 if let thumb = camera.lastSavedThumbnail {
                     Image(uiImage: thumb)
                         .resizable()
@@ -199,15 +262,15 @@ struct ContentView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Color.white.opacity(0.7), lineWidth: 1.5)
+                                .stroke(Color.white.opacity(0.75), lineWidth: 1.5)
                         )
                 } else {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.15))
+                        .fill(Color.white.opacity(0.18))
                         .frame(width: 48, height: 48)
                         .overlay(
                             Image(systemName: "photo")
-                                .foregroundColor(.white.opacity(0.6))
+                                .foregroundColor(.white.opacity(0.7))
                         )
                 }
             }
@@ -222,7 +285,7 @@ struct ContentView: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "face.smiling")
-                        .font(.system(size: 18))
+                        .font(.system(size: 19))
                     Text("Beauty")
                         .font(.caption2)
                 }
@@ -230,7 +293,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Shutter Button (Saves to Camera Roll)
+            // Shutter Button (Saves directly to Camera Roll)
             Button {
                 triggerShutter()
             } label: {
@@ -254,7 +317,7 @@ struct ContentView: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "camera.filters")
-                        .font(.system(size: 18))
+                        .font(.system(size: 19))
                     Text("Filters")
                         .font(.caption2)
                 }
@@ -270,7 +333,7 @@ struct ContentView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 48, height: 48)
-                    .background(.black.opacity(0.35), in: Circle())
+                    .background(.black.opacity(0.4), in: Circle())
             }
             .frame(maxWidth: .infinity)
         }

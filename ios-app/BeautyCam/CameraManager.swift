@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import CoreImage
 import Photos
@@ -45,6 +46,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     func switchCamera() {
         let newPosition: AVCaptureDevice.Position = (currentPosition == .front) ? .back : .front
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.session.beginConfiguration()
@@ -56,6 +58,10 @@ final class CameraManager: NSObject, ObservableObject {
                self.session.canAddInput(input) {
                 self.session.addInput(input)
                 self.currentDeviceInput = input
+                if #available(iOS 16.0, *),
+                   let maxDim = device.activeFormat.supportedMaxPhotoDimensions.last {
+                    self.photoOutput.maxPhotoDimensions = maxDim
+                }
                 self.updateOutputOrientation(position: newPosition)
                 DispatchQueue.main.async {
                     self.currentPosition = newPosition
@@ -73,15 +79,43 @@ final class CameraManager: NSObject, ObservableObject {
     func toggleFlash() {
         guard currentPosition == .back else { return }
         isFlashOn.toggle()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
-    /// Captures a high-res photo, applies the active Face Beauty pipeline (front or back),
-    /// and saves directly to the iPhone Camera Roll.
+    func focus(at normalizedPoint: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let device = self?.currentDeviceInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = normalizedPoint
+                    if device.isFocusModeSupported(.autoFocus) {
+                        device.focusMode = .autoFocus
+                    }
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = normalizedPoint
+                    if device.isExposureModeSupported(.autoExpose) {
+                        device.exposureMode = .autoExpose
+                    }
+                }
+                device.unlockForConfiguration()
+            } catch {
+                // Ignore transient focus lock errors
+            }
+        }
+    }
+
+    /// Captures a high-resolution photo, applies the active Face Beauty + APK LUT pipeline
+    /// (works on BOTH Front and Back cameras), and saves directly to Camera Roll.
     func capturePhoto() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        AudioServicesPlaySystemSound(1108)
+
         let flash = isFlashOn
         let position = currentPosition
         sessionQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.session.isRunning else { return }
             let settings = AVCapturePhotoSettings()
             if position == .back,
                let device = self.currentDeviceInput?.device,
@@ -97,11 +131,13 @@ final class CameraManager: NSObject, ObservableObject {
     private func checkPermissionsAndConfigure() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
+            permissionDenied = false
             configureSession()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor in
                     if granted {
+                        self?.permissionDenied = false
                         self?.configureSession()
                     } else {
                         self?.permissionDenied = true
@@ -120,13 +156,14 @@ final class CameraManager: NSObject, ObservableObject {
                 self.session.beginConfiguration()
                 self.session.sessionPreset = .photo
 
-                guard let device = self.bestCamera(for: .front),
+                guard let device = self.bestCamera(for: .front) ?? self.bestCamera(for: .back),
                       let input = try? AVCaptureDeviceInput(device: device),
                       self.session.canAddInput(input) else {
                     self.session.commitConfiguration()
                     return
                 }
 
+                let startPosition = device.position
                 self.session.addInput(input)
                 self.currentDeviceInput = input
 
@@ -141,12 +178,22 @@ final class CameraManager: NSObject, ObservableObject {
 
                 if self.session.canAddOutput(self.photoOutput) {
                     self.session.addOutput(self.photoOutput)
-                    self.photoOutput.isHighResolutionCaptureEnabled = true
+                    if #available(iOS 16.0, *) {
+                        if let maxDim = device.activeFormat.supportedMaxPhotoDimensions.last {
+                            self.photoOutput.maxPhotoDimensions = maxDim
+                        }
+                    } else {
+                        self.photoOutput.isHighResolutionCaptureEnabled = true
+                    }
                 }
 
-                self.updateOutputOrientation(position: .front)
+                self.updateOutputOrientation(position: startPosition)
                 self.session.commitConfiguration()
                 self.isConfigured = true
+
+                DispatchQueue.main.async {
+                    self.currentPosition = startPosition
+                }
             }
 
             if !self.session.isRunning {
@@ -189,7 +236,7 @@ final class CameraManager: NSObject, ObservableObject {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
             guard status == .authorized || status == .limited else {
                 Task { @MainActor in
-                    self?.statusMessage = "Allow Photos access in Settings to save."
+                    self?.showToast("Allow Photos access in Settings to save.")
                 }
                 return
             }
@@ -201,20 +248,23 @@ final class CameraManager: NSObject, ObservableObject {
                     guard let self else { return }
                     if success {
                         self.lastSavedThumbnail = image
-                        self.statusMessage = "Saved to Camera Roll"
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            self.showSaveToast = true
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                            withAnimation(.easeIn(duration: 0.25)) {
-                                self.showSaveToast = false
-                            }
-                        }
+                        self.showToast("Saved to Camera Roll")
                     } else {
-                        self.statusMessage = error?.localizedDescription ?? "Failed to save photo."
-                        self.showSaveToast = true
+                        self.showToast(error?.localizedDescription ?? "Failed to save photo.")
                     }
                 }
+            }
+        }
+    }
+
+    private func showToast(_ message: String) {
+        statusMessage = message
+        withAnimation(.easeOut(duration: 0.2)) {
+            showSaveToast = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            withAnimation(.easeIn(duration: 0.25)) {
+                self?.showSaveToast = false
             }
         }
     }
@@ -247,11 +297,15 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         didFinishProcessingPhoto photo: AVCapturePhoto,
         error: Error?
     ) {
-        guard error == nil, let data = photo.fileDataRepresentation(), let rawUIImage = UIImage(data: data) else {
+        guard error == nil,
+              let data = photo.fileDataRepresentation(),
+              let rawUIImage = UIImage(data: data) else {
+            Task { @MainActor [weak self] in
+                self?.showToast("Capture failed — please try again.")
+            }
             return
         }
 
-        // Normalize orientation so saved photo matches the preview
         let normalized = rawUIImage.normalizedUpOrientation()
         guard let ciImage = CIImage(image: normalized) else { return }
 
@@ -272,10 +326,11 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
 private extension UIImage {
     func normalizedUpOrientation() -> UIImage {
         if imageOrientation == .up { return self }
-        UIGraphicsBeginImageContextWithOptions(size, false, scale)
-        draw(in: CGRect(origin: .zero, size: size))
-        let normalized = UIGraphicsGetImageFromCurrentImageContext() ?? self
-        UIGraphicsEndImageContext()
-        return normalized
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { _ in
+            draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 }

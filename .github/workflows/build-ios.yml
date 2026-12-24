@@ -33,8 +33,24 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_IDENTITY="" \
             clean build
+
+      - name: Verify Info.plist, AppIcon, and LUT resources
+        run: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/BeautyCam.app"
+          echo "=== BeautyCam.app contents ==="
+          ls -la "$APP"
+          echo "=== Compiled Info.plist ==="
+          plutil -p "$APP/Info.plist"
+          plutil -extract NSCameraUsageDescription raw "$APP/Info.plist"
+          plutil -extract NSPhotoLibraryAddUsageDescription raw "$APP/Info.plist"
+          plutil -extract NSPhotoLibraryUsageDescription raw "$APP/Info.plist"
+          plutil -extract CFBundleIcons raw "$APP/Info.plist" >/dev/null || echo "Note: checking Assets.car"
+          test -f "$APP/Assets.car" && echo "OK: Assets.car (AppIcon) present"
+          LUT_COUNT=$(find "$APP" -name "filter_*.png" | wc -l)
+          echo "Found $LUT_COUNT LUT PNGs inside app bundle"
+          test "$LUT_COUNT" -ge 18
 
       - name: Package unsigned IPA
         run: |
@@ -42,6 +58,7 @@ jobs:
           cp -r build/DerivedData/Build/Products/Release-iphoneos/BeautyCam.app build/Payload/
           cd build
           zip -r BeautyCam.ipa Payload
+          ls -lh BeautyCam.ipa
 
       - name: Upload BeautyCam.ipa artifact
         uses: actions/upload-artifact@v4
