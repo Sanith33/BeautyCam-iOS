@@ -1,70 +1,5 @@
 import SwiftUI
 
-// MARK: - Clear Liquid Glass Helpers (iOS 16–27 compatible)
-
-private struct LiquidGlassShapeModifier<S: InsettableShape>: ViewModifier {
-    let shape: S
-    var tintOpacity: Double = 0.08
-    var strokeOpacity: Double = 0.42
-    var shadowRadius: CGFloat = 14
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(tintOpacity * 1.9),
-                                Color.white.opacity(tintOpacity * 0.4),
-                                Color.black.opacity(0.08)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                }
-            }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(strokeOpacity),
-                            Color.white.opacity(strokeOpacity * 0.22),
-                            Color.white.opacity(strokeOpacity * 0.55)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
-            }
-            .shadow(color: .black.opacity(0.28), radius: shadowRadius, x: 0, y: 6)
-    }
-}
-
-private extension View {
-    func liquidGlassCapsule(tintOpacity: Double = 0.09, strokeOpacity: Double = 0.45) -> some View {
-        modifier(LiquidGlassShapeModifier(shape: Capsule(), tintOpacity: tintOpacity, strokeOpacity: strokeOpacity))
-    }
-
-    func liquidGlassCircle(tintOpacity: Double = 0.09, strokeOpacity: Double = 0.45) -> some View {
-        modifier(LiquidGlassShapeModifier(shape: Circle(), tintOpacity: tintOpacity, strokeOpacity: strokeOpacity))
-    }
-
-    func liquidGlassCard(cornerRadius: CGFloat = 24, tintOpacity: Double = 0.07, strokeOpacity: Double = 0.38) -> some View {
-        modifier(
-            LiquidGlassShapeModifier(
-                shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
-                tintOpacity: tintOpacity,
-                strokeOpacity: strokeOpacity,
-                shadowRadius: 20
-            )
-        )
-    }
-}
-
 struct ContentView: View {
     private enum BeautyTab: String, CaseIterable {
         case skin = "Skin"
@@ -111,13 +46,13 @@ struct ContentView: View {
                     VStack(spacing: 14) {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 44))
-                            .foregroundColor(.white.opacity(0.9))
+                            .foregroundColor(.white.opacity(0.95))
                         Text("Camera Access Required")
                             .font(.headline)
                             .foregroundColor(.white)
                         Text("Allow Camera permission in iPhone Settings to use Face Beauty.")
                             .font(.subheadline)
-                            .foregroundColor(.white.opacity(0.75))
+                            .foregroundColor(.white.opacity(0.82))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
                         Button("Open Settings") {
@@ -129,27 +64,27 @@ struct ContentView: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 10)
-                        .liquidGlassCapsule(tintOpacity: 0.16, strokeOpacity: 0.55)
+                        .clearLiquidGlassCapsule(tintOpacity: 0.14)
                     }
                     .padding(28)
-                    .liquidGlassCard(cornerRadius: 28)
+                    .clearLiquidGlassCard(cornerRadius: 30)
                     .padding(.horizontal, 24)
                 } else {
                     VStack(spacing: 12) {
                         ProgressView()
                             .tint(.white)
                         Text("Starting Camera...")
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.white.opacity(0.85))
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.white.opacity(0.9))
                     }
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 24)
                     .padding(.vertical, 18)
-                    .liquidGlassCard(cornerRadius: 22)
+                    .clearLiquidGlassCard(cornerRadius: 24)
                 }
 
                 // Focus Reticle
                 if let pt = focusPoint {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(Color.yellow.opacity(0.95), lineWidth: 1.5)
                         .frame(width: 68, height: 68)
                         .shadow(color: .yellow.opacity(0.35), radius: 6)
@@ -164,7 +99,7 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
 
-                // Floating Liquid Glass Controls Overlay
+                // Floating Clear Liquid Glass Controls Overlay
                 VStack(spacing: 0) {
                     topBar
                         .padding(.top, max(8, geo.safeAreaInsets.top + 6))
@@ -182,7 +117,7 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .liquidGlassCapsule(tintOpacity: 0.14, strokeOpacity: 0.55)
+                        .clearLiquidGlassCapsule(tintOpacity: 0.10)
                         .padding(.bottom, 10)
                         .transition(.scale.combined(with: .opacity))
                     }
@@ -223,26 +158,28 @@ struct ContentView: View {
                 Image(systemName: camera.isFlashOn ? "bolt.fill" : "bolt.slash.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(camera.isFlashOn ? .yellow : .white)
-                    .frame(width: 42, height: 42)
-                    .liquidGlassCircle(tintOpacity: camera.isFlashOn ? 0.18 : 0.09)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .frame(width: 44, height: 44)
+                    .clearLiquidGlassCircle(tintOpacity: camera.isFlashOn ? 0.14 : 0.05)
             }
-            .opacity(camera.currentPosition == .back ? 1.0 : 0.42)
+            .opacity(camera.currentPosition == .back ? 1.0 : 0.45)
             .disabled(camera.currentPosition == .front)
 
             Spacer()
 
             HStack(spacing: 6) {
                 Circle()
-                    .fill(camera.beautySettings.isEnabled ? Color.pink : Color.white.opacity(0.45))
+                    .fill(camera.beautySettings.isEnabled ? Color.pink : Color.white.opacity(0.55))
                     .frame(width: 6, height: 6)
                 Text(camera.currentPosition == .front ? "FRONT • BEAUTY" : "BACK • BEAUTY")
                     .font(.caption2.weight(.bold))
                     .tracking(0.9)
                     .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .liquidGlassCapsule()
+            .padding(.horizontal, 15)
+            .padding(.vertical, 9)
+            .clearLiquidGlassCapsule()
 
             Spacer()
 
@@ -253,19 +190,26 @@ struct ContentView: View {
             } label: {
                 Image(systemName: camera.beautySettings.isEnabled ? "sparkles" : "sparkles.slash")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(camera.beautySettings.isEnabled ? .pink : .white.opacity(0.65))
-                    .frame(width: 42, height: 42)
-                    .liquidGlassCircle(tintOpacity: camera.beautySettings.isEnabled ? 0.16 : 0.08)
+                    .foregroundColor(camera.beautySettings.isEnabled ? .white : .white.opacity(0.65))
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .frame(width: 44, height: 44)
+                    .background {
+                        if camera.beautySettings.isEnabled {
+                            Circle()
+                                .fill(Color.pink.opacity(0.55))
+                        }
+                    }
+                    .clearLiquidGlassCircle(tintOpacity: camera.beautySettings.isEnabled ? 0.02 : 0.05)
             }
         }
         .padding(.horizontal, 18)
     }
 
     private var beautyControlsPanel: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 9) {
             HStack(spacing: 8) {
                 // Segmented Liquid Glass Tabs
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     ForEach(BeautyTab.allCases, id: \.self) { tab in
                         let isSelected = selectedBeautyTab == tab
                         Button {
@@ -275,34 +219,34 @@ struct ContentView: View {
                         } label: {
                             Text(tab.rawValue)
                                 .font(.caption2.weight(.bold))
-                                .foregroundColor(isSelected ? .white : .white.opacity(0.75))
-                                .padding(.horizontal, 14)
+                                .foregroundColor(isSelected ? .black.opacity(0.86) : .white)
+                                .shadow(color: .black.opacity(isSelected ? 0 : 0.28), radius: 2, y: 1)
+                                .padding(.horizontal, 15)
                                 .padding(.vertical, 6)
                                 .background {
                                     if isSelected {
                                         Capsule()
-                                            .fill(Color.white.opacity(0.24))
-                                            .overlay(
-                                                Capsule().strokeBorder(Color.white.opacity(0.55), lineWidth: 0.7)
-                                            )
+                                            .fill(Color.white.opacity(0.92))
                                     }
                                 }
                         }
                     }
                 }
                 .padding(3)
-                .background(Color.black.opacity(0.18), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6))
+                .background(Color.white.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.7))
 
                 Spacer()
 
                 // Hold to compare Original (no beauty) vs Beauty
                 Text("Compare")
                     .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white.opacity(0.92))
-                    .padding(.horizontal, 10)
+                    .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
-                    .liquidGlassCapsule(tintOpacity: 0.10, strokeOpacity: 0.36)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
                     .onLongPressGesture(minimumDuration: 0, maximumDistance: 40, pressing: { isPressing in
                         camera.beautySettings.isEnabled = !isPressing
                     }, perform: {})
@@ -313,37 +257,39 @@ struct ContentView: View {
                     }
                 }
                 .font(.caption2.weight(.bold))
-                .foregroundColor(.pink)
-                .padding(.horizontal, 10)
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 6)
-                .liquidGlassCapsule(tintOpacity: 0.08, strokeOpacity: 0.32)
+                .background(Color.pink.opacity(0.55), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.7))
             }
+            .padding(.bottom, 2)
 
             if selectedBeautyTab == .skin {
-                beautySlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
-                beautySlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
-                beautySlider(title: "Bright", value: $camera.beautySettings.whitening)
-                beautySlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
-                beautySlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
+                LiquidGlassPillSlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
+                LiquidGlassPillSlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
+                LiquidGlassPillSlider(title: "Bright", value: $camera.beautySettings.whitening)
+                LiquidGlassPillSlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
+                LiquidGlassPillSlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
             } else {
-                beautySlider(title: "Thin face", value: $camera.beautySettings.thinFace, range: 0...0.04)
-                beautySlider(title: "Reshape", value: $camera.beautySettings.faceReshape, range: 0...0.04)
-                beautySlider(title: "Jaw", value: $camera.beautySettings.jaw, range: -0.02...0.02)
-                beautySlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge, range: 0...0.15)
-                beautySlider(title: "Nose", value: $camera.beautySettings.noseSlim, range: 0...0.15)
+                LiquidGlassPillSlider(title: "Thin face", value: $camera.beautySettings.thinFace, range: 0...0.04)
+                LiquidGlassPillSlider(title: "Reshape", value: $camera.beautySettings.faceReshape, range: 0...0.04)
+                LiquidGlassPillSlider(title: "Jaw", value: $camera.beautySettings.jaw, range: -0.02...0.02)
+                LiquidGlassPillSlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge, range: 0...0.15)
+                LiquidGlassPillSlider(title: "Nose", value: $camera.beautySettings.noseSlim, range: 0...0.15)
             }
         }
         .padding(16)
-        .liquidGlassCard(cornerRadius: 26, tintOpacity: 0.07, strokeOpacity: 0.42)
+        .clearLiquidGlassCard(cornerRadius: 30, blurIntensity: 0.28, tintOpacity: 0.05, rimOpacity: 0.92)
     }
 
     private var filtersPanel: some View {
         VStack(spacing: 10) {
             if camera.beautySettings.filter != .normal {
-                beautySlider(title: "Strength", value: $camera.beautySettings.filterIntensity)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .liquidGlassCapsule(tintOpacity: 0.07, strokeOpacity: 0.40)
+                LiquidGlassPillSlider(title: "Strength", value: $camera.beautySettings.filterIntensity)
+                    .padding(8)
+                    .clearLiquidGlassCapsule(blurIntensity: 0.26, tintOpacity: 0.04)
                     .padding(.horizontal, 14)
             }
 
@@ -357,49 +303,26 @@ struct ContentView: View {
                             }
                         } label: {
                             Text(preset.rawValue)
-                                .font(.caption.weight(isSelected ? .bold : .medium))
-                                .foregroundColor(isSelected ? .black : .white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
+                                .font(.caption.weight(isSelected ? .bold : .semibold))
+                                .foregroundColor(isSelected ? .black.opacity(0.86) : .white)
+                                .shadow(color: .black.opacity(isSelected ? 0 : 0.30), radius: 2, y: 1)
+                                .padding(.horizontal, 15)
+                                .padding(.vertical, 9)
                                 .background {
                                     if isSelected {
-                                        Capsule()
-                                            .fill(Color.white.opacity(0.92))
-                                            .shadow(color: .white.opacity(0.28), radius: 8)
-                                    } else {
-                                        Capsule().fill(Color.clear)
+                                        Capsule().fill(Color.white.opacity(0.92))
                                     }
                                 }
-                                .modifier(
-                                    LiquidGlassShapeModifier(
-                                        shape: Capsule(),
-                                        tintOpacity: isSelected ? 0.0 : 0.08,
-                                        strokeOpacity: isSelected ? 0.75 : 0.36,
-                                        shadowRadius: 8
-                                    )
+                                .clearLiquidGlassCapsule(
+                                    blurIntensity: 0.26,
+                                    tintOpacity: isSelected ? 0.0 : 0.05,
+                                    rimOpacity: 0.88
                                 )
                         }
                     }
                 }
                 .padding(.horizontal, 14)
             }
-        }
-    }
-
-    private func beautySlider(title: String, value: Binding<Float>, range: ClosedRange<Float> = 0...1) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.white.opacity(0.95))
-                .frame(width: 58, alignment: .leading)
-
-            Slider(value: value, in: range)
-                .tint(.white.opacity(0.9))
-
-            Text("\(Int((value.wrappedValue * 100).rounded()))")
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundColor(.white.opacity(0.9))
-                .frame(width: 34, alignment: .trailing)
         }
     }
 
@@ -416,20 +339,21 @@ struct ContentView: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: 46, height: 46)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.65), lineWidth: 1.2)
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.2)
                         )
                 } else {
                     Image(systemName: "photo")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundColor(.white.opacity(0.85))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
                         .frame(width: 46, height: 46)
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.42), lineWidth: 0.8)
                         )
                 }
             }
@@ -444,39 +368,46 @@ struct ContentView: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "face.smiling")
-                        .font(.system(size: 19, weight: .medium))
+                        .font(.system(size: 19, weight: .semibold))
                     Text("Beauty")
                         .font(.caption2.weight(.semibold))
                 }
-                .foregroundColor(showBeautyPanel ? .pink : .white.opacity(0.92))
+                .foregroundColor(showBeautyPanel ? .black.opacity(0.86) : .white)
+                .shadow(color: .black.opacity(showBeautyPanel ? 0 : 0.28), radius: 2, y: 1)
+                .frame(width: 56, height: 50)
+                .background {
+                    if showBeautyPanel {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.92))
+                    }
+                }
             }
             .frame(maxWidth: .infinity)
 
-            // Liquid Glass Shutter Button (Saves directly to Camera Roll)
+            // Luminous Glass Shutter Button (Saves directly to Camera Roll)
             Button {
                 triggerShutter()
             } label: {
                 ZStack {
                     Circle()
                         .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.95), Color.white.opacity(0.45), Color.white.opacity(0.85)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                            AngularGradient(
+                                gradient: Gradient(stops: [
+                                    .init(color: .white.opacity(0.95), location: 0.0),
+                                    .init(color: .white.opacity(0.55), location: 0.25),
+                                    .init(color: .white.opacity(0.95), location: 0.5),
+                                    .init(color: .white.opacity(0.55), location: 0.75),
+                                    .init(color: .white.opacity(0.95), location: 1.0)
+                                ]),
+                                center: .center
                             ),
                             lineWidth: 3.5
                         )
-                        .frame(width: 74, height: 74)
-                        .shadow(color: .white.opacity(0.22), radius: 10)
+                        .frame(width: 72, height: 72)
+                        .shadow(color: .white.opacity(0.28), radius: 10)
                     Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white, Color.white.opacity(0.86)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .frame(width: 60, height: 60)
+                        .fill(Color.white)
+                        .frame(width: 58, height: 58)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -490,11 +421,19 @@ struct ContentView: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "camera.filters")
-                        .font(.system(size: 19, weight: .medium))
+                        .font(.system(size: 19, weight: .semibold))
                     Text("Filters")
                         .font(.caption2.weight(.semibold))
                 }
-                .foregroundColor(showFiltersPanel ? .pink : .white.opacity(0.92))
+                .foregroundColor(showFiltersPanel ? .black.opacity(0.86) : .white)
+                .shadow(color: .black.opacity(showFiltersPanel ? 0 : 0.28), radius: 2, y: 1)
+                .frame(width: 56, height: 50)
+                .background {
+                    if showFiltersPanel {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.92))
+                    }
+                }
             }
             .frame(maxWidth: .infinity)
 
@@ -505,15 +444,16 @@ struct ContentView: View {
                 Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
                     .frame(width: 46, height: 46)
-                    .background(Color.white.opacity(0.10), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8))
+                    .background(Color.white.opacity(0.14), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.8))
             }
             .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
-        .liquidGlassCapsule(tintOpacity: 0.08, strokeOpacity: 0.45)
+        .clearLiquidGlassCapsule(blurIntensity: 0.28, tintOpacity: 0.05, rimOpacity: 0.94)
     }
 
     private func triggerShutter() {
