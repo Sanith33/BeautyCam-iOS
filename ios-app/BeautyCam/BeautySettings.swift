@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// All 18 real 512x512 LUT color filters extracted from base.apk, plus Original.
-enum CameraFilterPreset: String, CaseIterable, Identifiable {
+enum CameraFilterPreset: String, CaseIterable, Codable, Identifiable {
     case normal = "Original"
     case portrait = "Portrait"
     case mint = "Mint"
@@ -51,7 +51,7 @@ enum CameraFilterPreset: String, CaseIterable, Identifiable {
 }
 
 /// 6 Vivo Portrait Lighting modes + Off (GPU-accelerated in Metal for Front & Back cameras).
-enum PortraitLightMode: Int32, CaseIterable, Identifiable {
+enum PortraitLightMode: Int32, CaseIterable, Codable, Identifiable {
     case off = 0
     case natural = 1
     case studio = 2
@@ -88,7 +88,7 @@ enum PortraitLightMode: Int32, CaseIterable, Identifiable {
 }
 
 /// Photo aspect ratio options (applied to both preview & saved photo).
-enum PhotoAspectRatio: String, CaseIterable, Identifiable {
+enum PhotoAspectRatio: String, CaseIterable, Codable, Identifiable {
     case ratio4x3 = "4:3"
     case ratio16x9 = "16:9"
     case ratio1x1 = "1:1"
@@ -96,15 +96,24 @@ enum PhotoAspectRatio: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// Portrait width/height ratio (width ÷ height). Nil = keep full sensor frame.
     var portraitWidthOverHeight: CGFloat? {
         switch self {
         case .ratio4x3: return 3.0 / 4.0
         case .ratio16x9: return 9.0 / 16.0
         case .ratio1x1: return 1.0
-        case .full: return 9.0 / 19.5 // iPhone 13 full display ratio
+        case .full: return 9.0 / 19.5
         }
     }
+}
+
+enum SelfTimerOption: Int, CaseIterable, Codable, Identifiable {
+    case off = 0
+    case s3 = 3
+    case s5 = 5
+    case s10 = 10
+
+    var id: Int { rawValue }
+    var label: String { self == .off ? "Off" : "\(rawValue)s" }
 }
 
 enum CaptureMode: String, CaseIterable, Identifiable {
@@ -113,14 +122,13 @@ enum CaptureMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum VideoResolution: String, CaseIterable, Identifiable {
+enum VideoResolution: String, CaseIterable, Codable, Identifiable {
     case p720 = "720p"
     case p1080 = "1080p"
     case p4K = "4K"
 
     var id: String { rawValue }
 
-    /// Landscape dimensions returned by AVCaptureDevice.Format (height is shorter side).
     var targetWidth: Int32 {
         switch self {
         case .p720: return 1280
@@ -138,7 +146,7 @@ enum VideoResolution: String, CaseIterable, Identifiable {
     }
 }
 
-enum VideoFPS: Int, CaseIterable, Identifiable {
+enum VideoFPS: Int, CaseIterable, Codable, Identifiable {
     case fps24 = 24
     case fps30 = 30
     case fps60 = 60
@@ -148,37 +156,36 @@ enum VideoFPS: Int, CaseIterable, Identifiable {
 }
 
 /// Real-time Face Beauty parameters applied to BOTH Front and Back cameras (Photos & Video).
-struct BeautySettings: Equatable {
+struct BeautySettings: Equatable, Codable {
     var isEnabled: Bool = true
 
     // Skin tab
-    /// 0.0 ... 1.0 edge-preserving skin smoothing (bilateral filter)
     var skinSmoothing: Float = 0.55
-    /// 0.0 ... 1.0 face blemish & spot removal
     var blemishRemoval: Float = 0.45
-    /// 0.0 ... 1.0 fair / luminous skin tone correction (neutralizes iPhone brownish cast, protects eyes/brows!)
+    /// 0.0 ... 1.0 fair / luminous skin tone (neutralizes iPhone brownish cast, protects eyes/brows!)
     var skinTone: Float = 0.30
-    /// 0.0 ... 1.0 gentle skin-only brightening (protects eyes/brows from turning dark)
+    /// 0.0 ... 1.0 gentle skin-only brightening
     var whitening: Float = 0.20
-    /// 0.0 ... 1.0 rosy / warm peach skin tone
+    /// 0.0 ... 1.0 rosy / warm peach glow
     var rosyTone: Float = 0.15
+    /// 0.0 ... 1.0 targeted under-eye dark circle brightening
+    var underEye: Float = 0.30
+    /// 0.0 ... 1.0 smile / teeth whitening inside mouth region
+    var teethWhiten: Float = 0.25
     /// 0.0 ... 1.0 crisp detail & texture preservation (eyes, brows, beard, hair)
     var detailSharpen: Float = 0.45
 
-    // Shape tab (Vivo-style independent controls with user caps)
-    /// 0.0 ... 0.04 (0–4) Thin face
-    var thinFace: Float = 0.02
-    /// 0.0 ... 0.04 (0–4) Face reshape (jawline V-line)
-    var faceReshape: Float = 0.02
-    /// -0.02 ... 0.02 (-2 to +2) Jaw / Chin
-    var jaw: Float = 0.0
-    /// 0.0 ... 0.15 (0–15) Eye enlarge
-    var eyeEnlarge: Float = 0.15
-    /// 0.0 ... 0.15 (0–15) Nose slim
-    var noseSlim: Float = 0.15
+    // Shape tab (exact user-requested caps & defaults)
+    var thinFace: Float = 0.02       // 0...4 (default 2)
+    var faceReshape: Float = 0.02    // 0...4 (default 2)
+    var jaw: Float = 0.0             // -2...+2 (default 0)
+    var eyeEnlarge: Float = 0.15     // 0...15 (default 15)
+    var noseSlim: Float = 0.15       // 0...15 (default 15)
 
-    // Portrait Lighting (6 Vivo modes)
+    // Light tab (6 Vivo Portrait Lighting modes + real DSLR Bokeh blur)
     var portraitLight: PortraitLightMode = .off
+    /// 0.0 ... 1.0 real background bokeh blur using Apple Person Segmentation matte
+    var bokehBlur: Float = 0.0
 
     // Filter tab (18 real APK LUTs)
     var filter: CameraFilterPreset = .normal
@@ -191,6 +198,8 @@ struct BeautySettings: Equatable {
         skinTone = 0.30
         whitening = 0.20
         rosyTone = 0.15
+        underEye = 0.30
+        teethWhiten = 0.25
         detailSharpen = 0.45
         thinFace = 0.02
         faceReshape = 0.02
@@ -198,7 +207,51 @@ struct BeautySettings: Equatable {
         eyeEnlarge = 0.15
         noseSlim = 0.15
         portraitLight = .off
+        bokehBlur = 0.0
         filter = .normal
         filterIntensity = 0.85
+    }
+
+    // MARK: - Persistence (UserDefaults)
+
+    private static let storageKey = "com.sanithcamera.beautySettings.v2"
+
+    static func loadSaved() -> BeautySettings {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(BeautySettings.self, from: data) else {
+            return BeautySettings()
+        }
+        return decoded
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+}
+
+/// Camera preferences persisted across launches.
+struct CameraPreferences: Equatable, Codable {
+    var aspectRatio: PhotoAspectRatio = .ratio4x3
+    var timer: SelfTimerOption = .off
+    var showGrid: Bool = false
+    var mirrorFrontSave: Bool = true
+    var cinematicStabilization: Bool = true
+
+    private static let storageKey = "com.sanithcamera.preferences.v1"
+
+    static func loadSaved() -> CameraPreferences {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(CameraPreferences.self, from: data) else {
+            return CameraPreferences()
+        }
+        return decoded
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
     }
 }

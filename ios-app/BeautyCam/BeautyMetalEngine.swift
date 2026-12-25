@@ -32,7 +32,7 @@ struct MetalFaceUniform {
     var pad1: Float
 }
 
-/// 64 bytes (16-byte aligned) beauty & portrait lighting parameters passed to Metal kernels.
+/// 80 bytes (16-byte aligned) beauty & portrait lighting parameters passed to Metal kernels.
 struct MetalBeautyParams {
     var width: Float
     var height: Float
@@ -40,27 +40,32 @@ struct MetalBeautyParams {
     var isEnabled: Float
     var smoothAmount: Float
     var blemishAmount: Float
-    var skinToneAmount: Float     // 0...1 fair luminous skin tone (neutralizes brownish cast)
-    var whitenAmount: Float       // 0...1 gentle brightening (never crushes eyes/brows)
-    var rosyAmount: Float         // 0...1 warm peach/rosy glow
-    var thinFaceAmount: Float     // 0...1 narrows face from sides
-    var faceReshapeAmount: Float  // 0...1 jawline V-contour
-    var jawAmount: Float          // -1...1 chin lift/elongate
-    var eyeEnlargeAmount: Float   // 0...1 eye enlarge
-    var noseSlimAmount: Float     // 0...1 nose slim
-    var detailAmount: Float       // 0...1 crisp detail preservation
-    var portraitLightMode: Int32  // 0=Off, 1=Natural, 2=Studio, 3=Stereo, 4=Loop, 5=Rainbow, 6=MonoBG
+    var skinToneAmount: Float
+    var whitenAmount: Float
+    var rosyAmount: Float
+    var underEyeAmount: Float
+    var teethWhitenAmount: Float
+    var thinFaceAmount: Float
+    var faceReshapeAmount: Float
+    var jawAmount: Float
+    var eyeEnlargeAmount: Float
+    var noseSlimAmount: Float
+    var detailAmount: Float
+    var portraitLightMode: Int32
+    var hasPersonMask: Int32
+    var pad0: Float
 }
 
 /// GPU-accelerated Metal beauty & portrait lighting engine:
 /// - Pass 1: Independent Thin Face, Face Reshape (jawline), Jaw (chin), Eye Enlarge & Nose Slim
-/// - Pass 2: Edge-preserving Bilateral Smooth + Blemish Removal + Fair Skin Tone + Crisp Detail
-///           + 6 Vivo Portrait Lighting modes (Natural, Studio, Stereo, Loop, Rainbow, Monochrome BG)
+/// - Pass 2: Edge-preserving Bilateral Smooth + Blemish Removal + Under-Eye Brighten + Teeth Whiten
+///           + Fair Skin Tone + Crisp Detail + 6 Vivo Portrait Lighting modes (with real person matte!)
 final class BeautyMetalEngine {
     let device: MTLDevice
     let commandQueue: MTLCommandQueue
     private let warpPipeline: MTLComputePipelineState
     private let skinPipeline: MTLComputePipelineState
+    private let dummyMaskTexture: MTLTexture
     private let colorSpace: CGColorSpace
 
     private static let metalSource = """
@@ -103,6 +108,8 @@ final class BeautyMetalEngine {
         float skinToneAmount;
         float whitenAmount;
         float rosyAmount;
+        float underEyeAmount;
+        float teethWhitenAmount;
         float thinFaceAmount;
         float faceReshapeAmount;
         float jawAmount;
@@ -110,6 +117,8 @@ final class BeautyMetalEngine {
         float noseSlimAmount;
         float detailAmount;
         int portraitLightMode;
+        int hasPersonMask;
+        float pad0;
     };
 
     inline float2 applyPushWarp(float2 p, float2 center, float2 outwardDir, float radius, float strength) {
@@ -244,7 +253,14 @@ final class BeautyMetalEngine {
         return smoothstep(0.55, 1.35, r2);
     }
 
-    // Smooth rainbow spectrum for Vivo Rainbow Light portrait mode
+    inline float ellipseInclude(float2 p, float2 center, float2 faceRight, float2 faceUp, float rx, float ry) {
+        float2 d = p - center;
+        float ex = dot(d, faceRight) / max(rx, 1.0);
+        float ey = dot(d, faceUp) / max(ry, 1.0);
+        float r2 = ex * ex + ey * ey;
+        return 1.0 - smoothstep(0.35, 1.15, r2);
+    }
+
     inline float3 rainbowSpectrum(float t) {
         float3 a = float3(0.55, 0.52, 0.58);
         float3 b = float3(0.45, 0.45, 0.42);
@@ -257,7 +273,6 @@ final class BeautyMetalEngine {
         return 1.0 - (1.0 - base) * (1.0 - blendColor);
     }
 
-    // Apply 6 Vivo Portrait Lighting modes anchored to the real detected face
     inline float3 applyPortraitLighting(
         float3 rgb,
         float2 p,
@@ -265,11 +280,12 @@ final class BeautyMetalEngine {
         int mode,
         int faceCount,
         constant FaceUniform *faces,
-        float skinMask
+        float skinMask,
+        float personMask,
+        int hasPersonMask
     ) {
         if (mode == 0) return rgb;
 
-        // Default center anchor if no face is detected
         float2 center = float2(0.5, 0.58);
         float2 size = float2(0.48, 0.56);
         float2 fRight = float2(1.0, 0.0);
@@ -290,57 +306,53 @@ final class BeautyMetalEngine {
         float fy = dot(df, fUp) / max(size.y * 0.88, 0.14);
         float faceDist = sqrt(fx * fx + fy * fy);
 
-        // Soft subject silhouette (covers head + neck + upper shoulders)
-        float2 ds = uv - (center - fUp * (size.y * 0.42));
-        float sx = dot(ds, fRight) / max(size.x * 1.15, 0.18);
-        float sy = dot(ds, fUp) / max(size.y * 1.65, 0.24);
-        float subjectMask = 1.0 - smoothstep(0.65, 1.25, sqrt(sx * sx + sy * sy));
-        subjectMask = max(subjectMask, skinMask * 0.90);
+        // Use real pixel-accurate Vision Person Segmentation matte when available!
+        float subjectMask;
+        if (hasPersonMask > 0) {
+            subjectMask = clamp(personMask, 0.0, 1.0);
+        } else {
+            float2 ds = uv - (center - fUp * (size.y * 0.42));
+            float sx = dot(ds, fRight) / max(size.x * 1.15, 0.18);
+            float sy = dot(ds, fUp) / max(size.y * 1.65, 0.24);
+            subjectMask = 1.0 - smoothstep(0.65, 1.25, sqrt(sx * sx + sy * sy));
+            subjectMask = max(subjectMask, skinMask * 0.90);
+        }
 
         if (mode == 1) {
-            // 1. NATURAL LIGHT: balanced soft portrait glow + subtle background vignette
             float glow = 1.0 - smoothstep(0.0, 1.25, faceDist);
             float3 lit = rgb * (0.94 + 0.15 * glow) + float3(0.025, 0.020, 0.015) * glow;
             return mix(rgb * 0.90, lit, clamp(glow + 0.25, 0.0, 1.0));
         } else if (mode == 2) {
-            // 2. STUDIO LIGHT: crisp even front fill on face planes + sculpted background dim
             float studioFill = 1.0 - smoothstep(0.15, 1.15, faceDist);
-            float3 bg = rgb * 0.72;
+            float3 bg = rgb * 0.68;
             float3 fg = mix(rgb, 1.0 - (1.0 - rgb) * 0.86, 0.55 * studioFill);
-            fg = (fg - 0.5) * 1.06 + 0.5 + float3(0.018, 0.016, 0.018) * studioFill;
+            fg = (fg - 0.5) * 1.05 + 0.5 + float3(0.018, 0.016, 0.018) * studioFill;
             return mix(bg, fg, subjectMask);
         } else if (mode == 3) {
-            // 3. STEREO LIGHT: 3D side-sculpted rim light (key right, soft shadow left)
             float keySide = smoothstep(-0.65, 0.55, fx);
             float rimHalo = exp(-pow((fx - 0.42) * 2.1, 2.0) - pow(fy * 1.2, 2.0));
             float3 litFace = rgb * (0.80 + 0.36 * keySide) + float3(0.10, 0.085, 0.075) * rimHalo;
-            float3 bg = rgb * 0.55;
+            float3 bg = rgb * 0.52;
             return mix(bg, litFace, subjectMask);
         } else if (mode == 4) {
-            // 4. LOOP LIGHT: soft diagonal warm key halo over upper cheek & nose bridge
             float2 loopOffset = float2(fx - 0.22, fy - 0.18);
             float loopDist = length(loopOffset);
             float loopSpot = exp(-loopDist * loopDist * 1.9);
             float3 warmHalo = float3(1.0, 0.90, 0.76) * (0.28 * loopSpot);
-            float3 bg = rgb * (0.68 + 0.18 * loopSpot);
+            float3 bg = rgb * (0.65 + 0.18 * loopSpot);
             float3 fg = screenBlend(rgb, warmHalo) * (0.95 + 0.10 * loopSpot);
-            return mix(bg, fg, clamp(subjectMask + 0.20, 0.0, 1.0));
+            return mix(bg, fg, clamp(subjectMask + 0.15, 0.0, 1.0));
         } else if (mode == 5) {
-            // 5. RAINBOW LIGHT: Vivo's signature diagonal prism rainbow wash
             float diag = (uv.x - center.x) * 0.85 + (uv.y - center.y) * 0.65 + 0.5;
             float band = exp(-pow((diag - 0.52) * 3.2, 2.0));
             float3 prism = rainbowSpectrum(diag * 1.15);
             float3 tinted = screenBlend(rgb, prism * (0.58 * band));
-            // Gentle bright warm glow over center of face
             float faceGlow = 1.0 - smoothstep(0.0, 1.15, faceDist);
             tinted = mix(tinted, screenBlend(tinted, float3(0.08, 0.06, 0.05)), 0.35 * faceGlow);
             return tinted;
         } else if (mode == 6) {
-            // 6. MONOCHROME BACKGROUND: crisp natural-color subject over rich B&W background
             float grayVal = luma(rgb);
-            float3 monoBG = float3(grayVal * 0.96);
-            // Tiny crisp contrast lift on background B&W
-            monoBG = clamp((monoBG - 0.5) * 1.12 + 0.5, 0.0, 1.0);
+            float3 monoBG = clamp((float3(grayVal * 0.96) - 0.5) * 1.14 + 0.5, 0.0, 1.0);
             float3 fg = rgb * 1.03;
             return mix(monoBG, fg, subjectMask);
         }
@@ -348,11 +360,12 @@ final class BeautyMetalEngine {
         return rgb;
     }
 
-    // PASS 2: Edge-Preserving Bilateral Smooth + Blemish Removal + Fair Skin Tone
-    //         + Crisp Detail (eye/brow protected!) + 6 Vivo Portrait Lighting Modes
+    // PASS 2: Edge-Preserving Bilateral Smooth + Blemish + Under-Eye + Teeth + Fair Skin Tone
+    //         + Crisp Detail + 6 Vivo Portrait Lighting Modes (using real Person Matte!)
     kernel void beautySkinKernel(
         texture2d<float, access::sample> inTex [[texture(0)]],
         texture2d<float, access::write> outTex [[texture(1)]],
+        texture2d<float, access::sample> personMaskTex [[texture(2)]],
         constant BeautyParams &params [[buffer(0)]],
         constant FaceUniform *faces [[buffer(1)]],
         uint2 gid [[thread_position_in_grid]]
@@ -362,6 +375,7 @@ final class BeautyMetalEngine {
         if (gid.x >= w || gid.y >= h) return;
 
         constexpr sampler s(coord::pixel, address::clamp_to_edge, filter::linear);
+        constexpr sampler normS(coord::normalized, address::clamp_to_edge, filter::linear);
         float2 p = float2(gid) + float2(0.5);
         float2 uv = p / float2(float(w), float(h));
         float4 centerRGBA = inTex.sample(s, p);
@@ -373,6 +387,8 @@ final class BeautyMetalEngine {
         }
 
         float skinMask = computeSkinMask(center);
+        float underEyeRegion = 0.0;
+        float teethRegion = 0.0;
 
         if (params.faceCount > 0) {
             int count = min(params.faceCount, 4);
@@ -385,9 +401,13 @@ final class BeautyMetalEngine {
 
                 if (f.hasLeftEye > 0.5) {
                     featureProtect *= ellipseExclude(p, f.leftEye, f.faceRight, f.faceUp, fSize * 0.145, fSize * 0.088);
+                    float2 underL = f.leftEye - f.faceUp * (fSize * 0.105);
+                    underEyeRegion = max(underEyeRegion, ellipseInclude(p, underL, f.faceRight, f.faceUp, fSize * 0.14, fSize * 0.055));
                 }
                 if (f.hasRightEye > 0.5) {
                     featureProtect *= ellipseExclude(p, f.rightEye, f.faceRight, f.faceUp, fSize * 0.145, fSize * 0.088);
+                    float2 underR = f.rightEye - f.faceUp * (fSize * 0.105);
+                    underEyeRegion = max(underEyeRegion, ellipseInclude(p, underR, f.faceRight, f.faceUp, fSize * 0.14, fSize * 0.055));
                 }
                 if (f.hasLeftBrow > 0.5) {
                     featureProtect *= ellipseExclude(p, f.leftBrow, f.faceRight, f.faceUp, fSize * 0.180, fSize * 0.072);
@@ -397,6 +417,7 @@ final class BeautyMetalEngine {
                 }
                 if (f.hasLips > 0.5) {
                     featureProtect *= ellipseExclude(p, f.lips, f.faceRight, f.faceUp, fSize * 0.21, fSize * 0.105);
+                    teethRegion = max(teethRegion, ellipseInclude(p, f.lips, f.faceRight, f.faceUp, fSize * 0.17, fSize * 0.065));
                 }
 
                 float2 df = p - f.faceCenter;
@@ -406,6 +427,7 @@ final class BeautyMetalEngine {
                 faceBoost = max(faceBoost, 1.0 - smoothstep(0.65, 1.35, fd));
             }
             skinMask *= featureProtect * mix(0.45, 1.0, faceBoost);
+            underEyeRegion *= featureProtect;
         } else {
             skinMask *= 0.30;
         }
@@ -439,7 +461,6 @@ final class BeautyMetalEngine {
         float3 result = center;
 
         if (skinMask > 0.01 && (params.smoothAmount > 0.005 || params.blemishAmount > 0.005)) {
-            // 2a. Blemish Removal using wider skin-only healthy neighborhood reference
             if (params.blemishAmount > 0.005) {
                 float3 refSkinSum = float3(0.0);
                 float refWeightSum = 0.0;
@@ -481,7 +502,6 @@ final class BeautyMetalEngine {
                 }
             }
 
-            // 2b. Edge-preserving bilateral filter
             bilateralSum = center;
             weightSum = 1.0;
 
@@ -512,7 +532,7 @@ final class BeautyMetalEngine {
             result += microDetail * (skinTextureKeep * skinMask * (0.4 + 0.6 * params.smoothAmount));
         }
 
-        // 3. Crisp detail sharpening (asymmetrically clamped so eyes & eyebrows NEVER get crushed darker!)
+        // Crisp detail sharpening (asymmetrically clamped so eyes & eyebrows NEVER get crushed darker!)
         if (params.detailAmount > 0.005) {
             float3 highFreq = center - localAvg;
             float crispStrength = mix(0.82, 0.28, skinMask) * params.detailAmount;
@@ -520,27 +540,47 @@ final class BeautyMetalEngine {
             result += sharpDelta;
         }
 
-        // 4. FAIR SKIN TONE SLIDER (neutralizes iPhone brownish/muddy cast strictly on skin ONLY!)
+        // Under-Eye Dark Circle Removal (softly lifts dark hollow skin right below both eyes)
+        if (params.underEyeAmount > 0.005 && underEyeRegion > 0.01 && skinMask > 0.05) {
+            float ue = params.underEyeAmount * underEyeRegion * skinMask;
+            float3 liftedUE = 1.0 - (1.0 - result) * (1.0 - 0.32 * ue);
+            // Slightly neutralize cool purple/brown shadow under eyes
+            liftedUE += float3(0.025, 0.022, 0.015) * ue;
+            result = mix(result, clamp(liftedUE, 0.0, 1.0), clamp(ue * 1.1, 0.0, 0.85));
+        }
+
+        // Teeth Whitening (strictly selects bright, low-redness pixels inside mouth -> NEVER touches lips!)
+        if (params.teethWhitenAmount > 0.005 && teethRegion > 0.01) {
+            float yT = luma(result);
+            float redness = result.r - result.g;
+            float toothLike = smoothstep(0.42, 0.66, yT) * (1.0 - smoothstep(0.08, 0.20, redness));
+            float tw = params.teethWhitenAmount * teethRegion * toothLike;
+            if (tw > 0.005) {
+                float3 whiter = mix(result, float3(yT), 0.55 * tw);
+                whiter = 1.0 - (1.0 - whiter) * (1.0 - 0.22 * tw);
+                whiter.b = min(1.0, whiter.b + 0.035 * tw);
+                result = mix(result, whiter, clamp(tw * 1.2, 0.0, 0.90));
+            }
+        }
+
+        // Fair Skin Tone (neutralizes iPhone brownish/muddy cast strictly on skin ONLY)
         if (params.skinToneAmount > 0.005 && skinMask > 0.01) {
             float st = params.skinToneAmount * skinMask;
-            // Highlight-preserving soft-shoulder lift (brightens skin fairly without blowing whites)
             float3 fairLift = 1.0 - (1.0 - result) * (1.0 - 0.34 * st);
-            // Neutralize warm yellow-brown bias by subtly lifting cool blue & balancing green
             float3 neutralized = fairLift * float3(1.00, 1.018, 1.055) + float3(0.012, 0.010, 0.022) * st;
-            // Slight desaturation of excess muddy orange-brown chroma for clean porcelain ivory tone
             float fy = luma(neutralized);
             neutralized = mix(neutralized, float3(fy), 0.12 * st);
             result = mix(result, clamp(neutralized, 0.0, 1.0), clamp(st * 1.15, 0.0, 0.95));
         }
 
-        // 5. Gentle Skin-Only Brightening (does NOT darken eyes or eyebrows)
+        // Gentle Skin-Only Brightening
         if (params.whitenAmount > 0.005 && skinMask > 0.01) {
             float bw = params.whitenAmount * skinMask;
             float3 lifted = 1.0 - (1.0 - result) * (1.0 - 0.24 * bw);
             result = mix(result, lifted, clamp(bw, 0.0, 0.85));
         }
 
-        // 6. Skin-Only Rosy / Peach Glow
+        // Skin-Only Rosy / Peach Glow
         if (params.rosyAmount > 0.005 && skinMask > 0.01) {
             float y = luma(result);
             float midtoneWeight = sin(clamp(y, 0.0, 1.0) * 3.14159265);
@@ -548,8 +588,9 @@ final class BeautyMetalEngine {
             result += rosyShift;
         }
 
-        // 7. Portrait Lighting (6 Vivo modes)
+        // 6 Vivo Portrait Lighting Modes (using real Person Segmentation matte when bound!)
         if (params.portraitLightMode > 0) {
+            float pMask = (params.hasPersonMask > 0) ? personMaskTex.sample(normS, uv).r : 0.0;
             result = applyPortraitLighting(
                 result,
                 p,
@@ -557,7 +598,9 @@ final class BeautyMetalEngine {
                 params.portraitLightMode,
                 params.faceCount,
                 faces,
-                skinMask
+                skinMask,
+                pMask,
+                params.hasPersonMask
             );
         }
 
@@ -574,6 +617,20 @@ final class BeautyMetalEngine {
         self.device = device
         self.commandQueue = queue
         self.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+        let dummyDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: 1,
+            height: 1,
+            mipmapped: false
+        )
+        dummyDesc.usage = [.shaderRead]
+        guard let dummy = device.makeTexture(descriptor: dummyDesc) else {
+            return nil
+        }
+        var whitePixel: [UInt8] = [255, 255, 255, 255]
+        dummy.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &whitePixel, bytesPerRow: 4)
+        self.dummyMaskTexture = dummy
 
         do {
             let library = try device.makeLibrary(source: Self.metalSource, options: nil)
@@ -593,7 +650,8 @@ final class BeautyMetalEngine {
         ciImage: CIImage,
         ciContext: CIContext,
         faces: [MetalFaceUniform],
-        params: MetalBeautyParams
+        params: MetalBeautyParams,
+        personMask: CIImage? = nil
     ) -> CIImage? {
         let extent = ciImage.extent
         let width = Int(extent.width.rounded())
@@ -623,6 +681,32 @@ final class BeautyMetalEngine {
         ciContext.render(normalizedImage, to: texIn, commandBuffer: commandBuffer, bounds: bounds, colorSpace: colorSpace)
 
         var mutableParams = params
+        var activeMaskTex: MTLTexture = dummyMaskTexture
+        if let personMask {
+            let mExt = personMask.extent
+            let mW = max(1, Int(mExt.width.rounded()))
+            let mH = max(1, Int(mExt.height.rounded()))
+            let mDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: mW,
+                height: mH,
+                mipmapped: false
+            )
+            mDesc.usage = [.shaderRead, .renderTarget]
+            if let mTex = device.makeTexture(descriptor: mDesc) {
+                let normMask = (mExt.origin == .zero)
+                    ? personMask
+                    : personMask.transformed(by: CGAffineTransform(translationX: -mExt.origin.x, y: -mExt.origin.y))
+                ciContext.render(normMask, to: mTex, commandBuffer: commandBuffer, bounds: CGRect(x: 0, y: 0, width: mW, height: mH), colorSpace: colorSpace)
+                activeMaskTex = mTex
+                mutableParams.hasPersonMask = 1
+            } else {
+                mutableParams.hasPersonMask = 0
+            }
+        } else {
+            mutableParams.hasPersonMask = 0
+        }
+
         var faceArray = faces
         if faceArray.isEmpty {
             faceArray.append(MetalFaceUniform(
@@ -653,6 +737,7 @@ final class BeautyMetalEngine {
         skinEnc.setComputePipelineState(skinPipeline)
         skinEnc.setTexture(texMid, index: 0)
         skinEnc.setTexture(texOut, index: 1)
+        skinEnc.setTexture(activeMaskTex, index: 2)
         skinEnc.setBytes(&mutableParams, length: MemoryLayout<MetalBeautyParams>.stride, index: 0)
         faceArray.withUnsafeBytes { ptr in
             if let base = ptr.baseAddress {

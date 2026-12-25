@@ -10,23 +10,24 @@ struct ContentView: View {
     @StateObject private var camera = CameraManager()
     @State private var showBeautyPanel = false
     @State private var showFiltersPanel = false
+    @State private var showOptionsPanel = false
     @State private var selectedBeautyTab: BeautyTab = .skin
     @State private var shutterFlash = false
     @State private var focusPoint: CGPoint?
+    @State private var lastPinchScale: CGFloat = 1.0
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                // Hidden MPVolumeView so hardware Volume Up/Down act as shutter buttons without HUD
                 HiddenVolumeView()
                     .frame(width: 1, height: 1)
                     .allowsHitTesting(false)
 
-                // Live Camera Preview (respects selected aspect ratio cleanly)
+                // Live Camera Preview (Aspect Ratio + Pinch-to-Zoom + Tap-to-Focus)
                 if let image = camera.previewImage {
-                    let isFull = (camera.captureMode == .video) || (camera.aspectRatio == .full)
+                    let isFull = (camera.captureMode == .video) || (camera.preferences.aspectRatio == .full)
                     Group {
                         if isFull {
                             Image(uiImage: image)
@@ -43,14 +44,27 @@ struct ContentView: View {
                     }
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                let delta = value / max(0.01, lastPinchScale)
+                                lastPinchScale = value
+                                camera.setDisplayZoom(camera.currentDisplayZoom * delta)
+                            }
+                            .onEnded { _ in
+                                lastPinchScale = 1.0
+                            }
+                    )
                     .onTapGesture { location in
                         let normalized = CGPoint(
                             x: max(0, min(1, location.y / max(1, geo.size.height))),
                             y: max(0, min(1, 1.0 - location.x / max(1, geo.size.width)))
                         )
                         camera.focus(at: normalized)
-                        focusPoint = location
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            focusPoint = location
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
                             if focusPoint == location {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     focusPoint = nil
@@ -98,17 +112,70 @@ struct ContentView: View {
                     .clearLiquidGlassCard(cornerRadius: 24)
                 }
 
-                // Focus Reticle
-                if let pt = focusPoint {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.yellow.opacity(0.95), lineWidth: 1.5)
-                        .frame(width: 68, height: 68)
-                        .shadow(color: .yellow.opacity(0.35), radius: 6)
-                        .position(pt)
-                        .transition(.scale.combined(with: .opacity))
+                // 3x3 Rule-of-Thirds Composition Grid
+                if camera.preferences.showGrid {
+                    RuleOfThirdsGrid()
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
                 }
 
-                // Palm Detection 3-2-1 Countdown Overlay
+                // Focus Reticle + Draggable Exposure Slider
+                if let pt = focusPoint {
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.yellow.opacity(0.95), lineWidth: 1.5)
+                            .frame(width: 66, height: 66)
+                            .shadow(color: .yellow.opacity(0.35), radius: 6)
+
+                        VStack(spacing: 4) {
+                            Image(systemName: "sun.max.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(.yellow)
+                            GeometryReader { sGeo in
+                                let h = sGeo.size.height
+                                let norm = CGFloat((camera.exposureBias + 2.0) / 4.0)
+                                let yPos = h * (1.0 - norm)
+                                ZStack(alignment: .top) {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.35))
+                                        .frame(width: 3)
+                                    Circle()
+                                        .fill(Color.yellow)
+                                        .frame(width: 14, height: 14)
+                                        .position(x: sGeo.size.width / 2, y: yPos)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .onChanged { drag in
+                                            let f = Float(1.0 - min(1, max(0, drag.location.y / max(1, h))))
+                                            camera.setExposureBias(-2.0 + f * 4.0)
+                                        }
+                                )
+                            }
+                            .frame(width: 22, height: 76)
+                        }
+                    }
+                    .position(x: min(geo.size.width - 56, max(56, pt.x + 16)), y: max(120, min(geo.size.height - 200, pt.y)))
+                    .transition(.scale.combined(with: .opacity))
+                }
+
+                // Front-Camera Soft Screen Flash (Aura / Selfie Ring Light)
+                if camera.isSelfieRingLightOn {
+                    Color(red: 1.0, green: 0.96, blue: 0.90)
+                        .opacity(0.92)
+                        .ignoresSafeArea()
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 48, style: .continuous)
+                                .strokeBorder(Color.white, lineWidth: 28)
+                                .blur(radius: 14)
+                                .ignoresSafeArea()
+                        }
+                        .transition(.opacity)
+                }
+
+                // Palm / Self-Timer Countdown Overlay
                 if let count = camera.countdownValue {
                     Text("\(count)")
                         .font(.system(size: 84, weight: .bold, design: .rounded))
@@ -137,6 +204,13 @@ struct ContentView: View {
                     } else if camera.captureMode == .video {
                         videoSettingsBar
                             .padding(.top, 10)
+                    }
+
+                    if showOptionsPanel {
+                        optionsPanel
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     Spacer()
@@ -170,6 +244,11 @@ struct ContentView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
+                    if !showBeautyPanel && !showFiltersPanel {
+                        zoomBar
+                            .padding(.bottom, 8)
+                    }
+
                     modeSwitcher
                         .padding(.bottom, 10)
 
@@ -191,30 +270,28 @@ struct ContentView: View {
     // MARK: - Top Bar
 
     private var topBar: some View {
-        HStack(spacing: 8) {
-            // Flash
+        HStack(spacing: 7) {
+            // Flash / Selfie Ring Light
             Button {
                 camera.toggleFlash()
             } label: {
                 Image(systemName: camera.isFlashOn ? "bolt.fill" : "bolt.slash.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(camera.isFlashOn ? .yellow : .white)
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 38, height: 38)
                     .clearLiquidGlassCircle(tintOpacity: camera.isFlashOn ? 0.14 : 0.05)
             }
-            .opacity(camera.currentPosition == .back ? 1.0 : 0.45)
-            .disabled(camera.currentPosition == .front)
 
             // Voice Shutter ("Cheese")
             Button {
                 camera.toggleVoiceTrigger()
             } label: {
                 Image(systemName: camera.isVoiceTriggerEnabled ? "mic.fill" : "mic.slash")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 38, height: 38)
                     .background {
                         if camera.isVoiceTriggerEnabled {
                             Circle().fill(Color.pink.opacity(0.58))
@@ -228,10 +305,10 @@ struct ContentView: View {
                 camera.togglePalmDetection()
             } label: {
                 Image(systemName: camera.isPalmDetectionEnabled ? "hand.raised.fill" : "hand.raised")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 38, height: 38)
                     .background {
                         if camera.isPalmDetectionEnabled {
                             Circle().fill(Color.pink.opacity(0.58))
@@ -242,27 +319,27 @@ struct ContentView: View {
 
             Spacer()
 
-            // Aspect Ratio Switcher (Photo mode) or Active Camera Badge (Video mode)
+            // Aspect Ratio Switcher (Photo mode) or Active Video Spec
             if camera.captureMode == .photo {
                 Menu {
                     ForEach(PhotoAspectRatio.allCases) { ratio in
                         Button {
-                            camera.aspectRatio = ratio
+                            camera.preferences.aspectRatio = ratio
                         } label: {
                             HStack {
                                 Text(ratio.rawValue)
-                                if camera.aspectRatio == ratio {
+                                if camera.preferences.aspectRatio == ratio {
                                     Image(systemName: "checkmark")
                                 }
                             }
                         }
                     }
                 } label: {
-                    Text(camera.aspectRatio.rawValue)
-                        .font(.caption.weight(.bold))
+                    Text(camera.preferences.aspectRatio.rawValue)
+                        .font(.caption2.weight(.bold))
                         .foregroundColor(.white)
                         .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                        .padding(.horizontal, 13)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .clearLiquidGlassCapsule()
                 }
@@ -271,12 +348,31 @@ struct ContentView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundColor(.white)
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 8)
                     .clearLiquidGlassCapsule()
             }
 
             Spacer()
+
+            // Options (Timer, Mirror Selfie, 3x3 Grid, Video Stabilization)
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    showOptionsPanel.toggle()
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .frame(width: 38, height: 38)
+                    .background {
+                        if showOptionsPanel {
+                            Circle().fill(Color.white.opacity(0.28))
+                        }
+                    }
+                    .clearLiquidGlassCircle()
+            }
 
             // Beauty On/Off
             Button {
@@ -285,10 +381,10 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: camera.beautySettings.isEnabled ? "sparkles" : "sparkles.slash")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(camera.beautySettings.isEnabled ? .white : .white.opacity(0.65))
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 38, height: 38)
                     .background {
                         if camera.beautySettings.isEnabled {
                             Circle().fill(Color.pink.opacity(0.58))
@@ -297,7 +393,102 @@ struct ContentView: View {
                     .clearLiquidGlassCircle(tintOpacity: camera.beautySettings.isEnabled ? 0.02 : 0.05)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
+    }
+
+    // MARK: - Options Panel (Timer, Mirror Selfie, Grid, Stabilization)
+
+    private var optionsPanel: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Timer")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                Spacer()
+                HStack(spacing: 4) {
+                    ForEach(SelfTimerOption.allCases) { opt in
+                        let isSel = camera.preferences.timer == opt
+                        Button {
+                            camera.preferences.timer = opt
+                        } label: {
+                            Text(opt.label)
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(isSel ? .black.opacity(0.86) : .white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background {
+                                    if isSel { Capsule().fill(Color.white.opacity(0.92)) }
+                                }
+                        }
+                    }
+                }
+                .padding(3)
+                .background(Color.white.opacity(0.14), in: Capsule())
+            }
+
+            HStack(spacing: 10) {
+                optionChip(title: "Grid", icon: "grid", isOn: camera.preferences.showGrid) {
+                    camera.preferences.showGrid.toggle()
+                }
+                optionChip(title: "Mirror", icon: "arrow.left.and.right.righttriangle.left.righttriangle.right", isOn: camera.preferences.mirrorFrontSave) {
+                    camera.preferences.mirrorFrontSave.toggle()
+                }
+                optionChip(title: "Stabilize", icon: "video.badge.checkmark", isOn: camera.preferences.cinematicStabilization) {
+                    camera.preferences.cinematicStabilization.toggle()
+                }
+            }
+        }
+        .padding(14)
+        .clearLiquidGlassCard(cornerRadius: 24, blurIntensity: 0.28, tintOpacity: 0.05)
+    }
+
+    private func optionChip(title: String, icon: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.caption2.weight(.semibold))
+                Text(title)
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundColor(isOn ? .black.opacity(0.86) : .white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(isOn ? Color.white.opacity(0.92) : Color.white.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(isOn ? 0.8 : 0.32), lineWidth: 0.7))
+        }
+    }
+
+    // MARK: - 0.5x / 1x / 2x Zoom Bar
+
+    private var zoomBar: some View {
+        let presets: [CGFloat] = (camera.currentPosition == .back && camera.hasUltraWide)
+            ? [0.5, 1.0, 2.0]
+            : [1.0, 2.0]
+
+        return HStack(spacing: 6) {
+            ForEach(presets, id: \.self) { z in
+                let isSelected = abs(camera.currentDisplayZoom - z) < 0.22
+                let label = z == 0.5 ? ".5x" : "\(Int(z))x"
+                Button {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                        camera.setDisplayZoom(z)
+                    }
+                } label: {
+                    Text(isSelected ? String(format: camera.currentDisplayZoom < 1 ? ".%.0fx" : "%.1fx", camera.currentDisplayZoom < 1 ? camera.currentDisplayZoom * 10 : camera.currentDisplayZoom).replacingOccurrences(of: ".0x", with: "x") : label)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundColor(isSelected ? .yellow : .white)
+                        .frame(width: 38, height: 32)
+                        .background {
+                            if isSelected {
+                                Circle().fill(Color.black.opacity(0.32))
+                            }
+                        }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .clearLiquidGlassCapsule(blurIntensity: 0.22, tintOpacity: 0.04)
     }
 
     private var videoSettingsBar: some View {
@@ -314,9 +505,7 @@ struct ContentView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background {
-                                if isSelected {
-                                    Capsule().fill(Color.white.opacity(0.92))
-                                }
+                                if isSelected { Capsule().fill(Color.white.opacity(0.92)) }
                             }
                     }
                 }
@@ -336,9 +525,7 @@ struct ContentView: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background {
-                                if isSelected {
-                                    Capsule().fill(Color.white.opacity(0.92))
-                                }
+                                if isSelected { Capsule().fill(Color.white.opacity(0.92)) }
                             }
                     }
                 }
@@ -369,7 +556,6 @@ struct ContentView: View {
     private var beautyControlsPanel: some View {
         VStack(spacing: 9) {
             HStack(spacing: 6) {
-                // Segmented Liquid Glass Tabs
                 HStack(spacing: 2) {
                     ForEach(BeautyTab.allCases, id: \.self) { tab in
                         let isSelected = selectedBeautyTab == tab
@@ -385,9 +571,7 @@ struct ContentView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background {
-                                    if isSelected {
-                                        Capsule().fill(Color.white.opacity(0.92))
-                                    }
+                                    if isSelected { Capsule().fill(Color.white.opacity(0.92)) }
                                 }
                         }
                     }
@@ -427,12 +611,19 @@ struct ContentView: View {
 
             switch selectedBeautyTab {
             case .skin:
-                LiquidGlassPillSlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
-                LiquidGlassPillSlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
-                LiquidGlassPillSlider(title: "Skin Tone", value: $camera.beautySettings.skinTone)
-                LiquidGlassPillSlider(title: "Bright", value: $camera.beautySettings.whitening)
-                LiquidGlassPillSlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
-                LiquidGlassPillSlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        LiquidGlassPillSlider(title: "Smooth", value: $camera.beautySettings.skinSmoothing)
+                        LiquidGlassPillSlider(title: "Blemish", value: $camera.beautySettings.blemishRemoval)
+                        LiquidGlassPillSlider(title: "Skin Tone", value: $camera.beautySettings.skinTone)
+                        LiquidGlassPillSlider(title: "Bright", value: $camera.beautySettings.whitening)
+                        LiquidGlassPillSlider(title: "Under-Eye", value: $camera.beautySettings.underEye)
+                        LiquidGlassPillSlider(title: "Teeth", value: $camera.beautySettings.teethWhiten)
+                        LiquidGlassPillSlider(title: "Rosy", value: $camera.beautySettings.rosyTone)
+                        LiquidGlassPillSlider(title: "Detail", value: $camera.beautySettings.detailSharpen)
+                    }
+                }
+                .frame(maxHeight: 218)
             case .shape:
                 LiquidGlassPillSlider(title: "Thin face", value: $camera.beautySettings.thinFace, range: 0...0.04)
                 LiquidGlassPillSlider(title: "Reshape", value: $camera.beautySettings.faceReshape, range: 0...0.04)
@@ -440,7 +631,10 @@ struct ContentView: View {
                 LiquidGlassPillSlider(title: "Eyes", value: $camera.beautySettings.eyeEnlarge, range: 0...0.15)
                 LiquidGlassPillSlider(title: "Nose", value: $camera.beautySettings.noseSlim, range: 0...0.15)
             case .light:
-                portraitLightingGrid
+                VStack(spacing: 10) {
+                    portraitLightingGrid
+                    LiquidGlassPillSlider(title: "Bokeh", value: $camera.beautySettings.bokehBlur)
+                }
             }
         }
         .padding(16)
@@ -508,9 +702,7 @@ struct ContentView: View {
                                 .padding(.horizontal, 15)
                                 .padding(.vertical, 9)
                                 .background {
-                                    if isSelected {
-                                        Capsule().fill(Color.white.opacity(0.92))
-                                    }
+                                    if isSelected { Capsule().fill(Color.white.opacity(0.92)) }
                                 }
                                 .clearLiquidGlassCapsule(
                                     blurIntensity: 0.26,
@@ -544,9 +736,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
                         .background {
-                            if isSelected {
-                                Capsule().fill(Color.white.opacity(0.92))
-                            }
+                            if isSelected { Capsule().fill(Color.white.opacity(0.92)) }
                         }
                 }
             }
@@ -592,7 +782,10 @@ struct ContentView: View {
             Button {
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                     showBeautyPanel.toggle()
-                    if showBeautyPanel { showFiltersPanel = false }
+                    if showBeautyPanel {
+                        showFiltersPanel = false
+                        showOptionsPanel = false
+                    }
                 }
             } label: {
                 VStack(spacing: 3) {
@@ -613,7 +806,6 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Photo Shutter / Video Record Button
             Button {
                 triggerShutter()
             } label: {
@@ -657,7 +849,10 @@ struct ContentView: View {
             Button {
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                     showFiltersPanel.toggle()
-                    if showFiltersPanel { showBeautyPanel = false }
+                    if showFiltersPanel {
+                        showBeautyPanel = false
+                        showOptionsPanel = false
+                    }
                 }
             } label: {
                 VStack(spacing: 3) {
@@ -698,7 +893,7 @@ struct ContentView: View {
     }
 
     private func triggerShutter() {
-        if camera.captureMode == .photo {
+        if camera.captureMode == .photo && camera.preferences.timer == .off {
             withAnimation(.easeOut(duration: 0.08)) {
                 shutterFlash = true
             }
@@ -709,5 +904,25 @@ struct ContentView: View {
             }
         }
         camera.handleShutterAction()
+    }
+}
+
+private struct RuleOfThirdsGrid: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            Path { path in
+                path.move(to: CGPoint(x: w / 3, y: 0))
+                path.addLine(to: CGPoint(x: w / 3, y: h))
+                path.move(to: CGPoint(x: 2 * w / 3, y: 0))
+                path.addLine(to: CGPoint(x: 2 * w / 3, y: h))
+                path.move(to: CGPoint(x: 0, y: h / 3))
+                path.addLine(to: CGPoint(x: w, y: h / 3))
+                path.move(to: CGPoint(x: 0, y: 2 * h / 3))
+                path.addLine(to: CGPoint(x: w, y: 2 * h / 3))
+            }
+            .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+        }
     }
 }

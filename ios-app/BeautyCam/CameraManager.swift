@@ -10,10 +10,16 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var previewImage: UIImage?
     @Published var currentPosition: AVCaptureDevice.Position = .front
     @Published var isFlashOn: Bool = false
+    @Published var isSelfieRingLightOn: Bool = false
     @Published var lastSavedThumbnail: UIImage?
     @Published var showSaveToast: Bool = false
     @Published var statusMessage: String?
     @Published var permissionDenied: Bool = false
+
+    // Zoom (normalized to human-friendly lens scale: 0.5, 1.0, 2.0, etc.)
+    @Published var currentDisplayZoom: CGFloat = 1.0
+    @Published var hasUltraWide: Bool = false
+    @Published var exposureBias: Float = 0.0
 
     @Published var captureMode: CaptureMode = .photo {
         didSet {
@@ -23,11 +29,16 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    @Published var aspectRatio: PhotoAspectRatio = .ratio4x3 {
+    @Published var preferences: CameraPreferences = CameraPreferences.loadSaved() {
         didSet {
-            let ratio = aspectRatio
+            preferences.save()
+            let copy = preferences
             processingQueue.async { [weak self] in
-                self?.activeAspectRatio = ratio
+                self?.activeAspectRatio = copy.aspectRatio
+            }
+            sessionQueue.async { [weak self] in
+                self?.updateOutputOrientation(position: self?.currentDeviceInput?.device.position ?? .front)
+                self?.applyVideoStabilization(enabled: copy.cinematicStabilization)
             }
         }
     }
@@ -64,8 +75,9 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    @Published var beautySettings = BeautySettings() {
+    @Published var beautySettings: BeautySettings = BeautySettings.loadSaved() {
         didSet {
+            beautySettings.save()
             let copy = beautySettings
             processingQueue.async { [weak self] in
                 self?.activeBeautySettings = copy
@@ -87,13 +99,13 @@ final class CameraManager: NSObject, ObservableObject {
     private let voiceController = VoiceShutterController()
     private let volumeHandler = VolumeButtonHandler()
 
-    nonisolated(unsafe) private var activeBeautySettings = BeautySettings()
-    nonisolated(unsafe) private var activeAspectRatio: PhotoAspectRatio = .ratio4x3
+    nonisolated(unsafe) private var activeBeautySettings = BeautySettings.loadSaved()
+    nonisolated(unsafe) private var activeAspectRatio: PhotoAspectRatio = CameraPreferences.loadSaved().aspectRatio
     nonisolated(unsafe) private var activeCaptureMode: CaptureMode = .photo
     nonisolated(unsafe) private var activePalmEnabled: Bool = false
     nonisolated(unsafe) private var activeCountdownRunning: Bool = false
     nonisolated(unsafe) private var palmFrameCounter: Int = 0
-    nonisolated(unsafe) private var latestVideoSize: CGSize = CGSize(width: 1080, height: 1920)
+    nonisolated(unsafe) private var switchOverZoomFactor: CGFloat = 1.0
 
     private var currentDeviceInput: AVCaptureDeviceInput?
     private var currentAudioInput: AVCaptureDeviceInput?
@@ -102,10 +114,13 @@ final class CameraManager: NSObject, ObservableObject {
     private var countdownTask: Task<Void, Never>?
 
     func start() {
+        activeBeautySettings = beautySettings
+        activeAspectRatio = preferences.aspectRatio
+
         voiceController.onTrigger = { [weak self] in
             Task { @MainActor in
                 self?.showToast("Heard \"Cheese\"!")
-                self?.handleShutterAction()
+                self?.handleShutterAction(bypassTimer: true)
             }
         }
         volumeHandler.onVolumeButtonPressed = { [weak self] in
@@ -143,11 +158,7 @@ final class CameraManager: NSObject, ObservableObject {
             voiceController.start { [weak self] success, message in
                 guard let self else { return }
                 self.isVoiceTriggerEnabled = success
-                if success {
-                    self.showToast("Say \"Cheese\" to capture")
-                } else {
-                    self.showToast(message ?? "Voice shutter unavailable")
-                }
+                self.showToast(success ? "Say \"Cheese\" to capture" : (message ?? "Voice shutter unavailable"))
             }
         }
     }
@@ -155,6 +166,43 @@ final class CameraManager: NSObject, ObservableObject {
     func togglePalmDetection() {
         isPalmDetectionEnabled.toggle()
         showToast(isPalmDetectionEnabled ? "Show palm for 3s timer" : "Palm timer off")
+    }
+
+    func setDisplayZoom(_ targetDisplayZoom: CGFloat) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.currentDeviceInput?.device else { return }
+            let base = self.switchOverZoomFactor // 2.0 on iPhone 13 dual-wide, 1.0 otherwise
+            let desiredRaw = targetDisplayZoom * base
+            let clampedRaw = max(device.minAvailableVideoZoomFactor, min(min(device.maxAvailableVideoZoomFactor, 8.0 * base), desiredRaw))
+            let actualDisplay = clampedRaw / max(0.01, base)
+
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = clampedRaw
+                device.unlockForConfiguration()
+                DispatchQueue.main.async {
+                    self.currentDisplayZoom = actualDisplay
+                }
+            } catch {
+                // Ignore transient zoom lock error
+            }
+        }
+    }
+
+    func setExposureBias(_ ev: Float) {
+        let clamped = max(-2.0, min(2.0, ev))
+        exposureBias = clamped
+        sessionQueue.async { [weak self] in
+            guard let device = self?.currentDeviceInput?.device else { return }
+            let safeBias = max(device.minExposureTargetBias, min(device.maxExposureTargetBias, clamped))
+            do {
+                try device.lockForConfiguration()
+                device.setExposureTargetBias(safeBias, completionHandler: nil)
+                device.unlockForConfiguration()
+            } catch {
+                // Ignore transient lock error
+            }
+        }
     }
 
     func switchCamera() {
@@ -176,17 +224,19 @@ final class CameraManager: NSObject, ObservableObject {
                self.session.canAddInput(input) {
                 self.session.addInput(input)
                 self.currentDeviceInput = input
+                self.updateZoomMetadata(for: device)
                 self.applyFormat(for: device, mode: mode, resolution: res, fps: fps)
                 if #available(iOS 16.0, *),
                    let maxDim = device.activeFormat.supportedMaxPhotoDimensions.last {
                     self.photoOutput.maxPhotoDimensions = maxDim
                 }
                 self.updateOutputOrientation(position: newPosition)
+                self.applyVideoStabilization(enabled: self.preferences.cinematicStabilization)
+                self.resetToOneX(on: device)
+
                 DispatchQueue.main.async {
                     self.currentPosition = newPosition
-                    if newPosition == .front {
-                        self.isFlashOn = false
-                    }
+                    self.exposureBias = 0.0
                 }
             } else if let existing = self.currentDeviceInput, self.session.canAddInput(existing) {
                 self.session.addInput(existing)
@@ -196,11 +246,12 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func toggleFlash() {
-        guard currentPosition == .back else { return }
         isFlashOn.toggle()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        if isRecording {
+        if currentPosition == .back && isRecording {
             setTorch(on: isFlashOn)
+        } else if currentPosition == .front {
+            showToast(isFlashOn ? "Selfie Ring Light ON" : "Selfie Ring Light OFF")
         }
     }
 
@@ -228,17 +279,36 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// Unified shutter handler used by on-screen button, Volume Up/Down, Voice "Cheese", and Palm timer.
-    func handleShutterAction() {
+    func handleShutterAction(bypassTimer: Bool = false) {
+        if captureMode == .photo && !bypassTimer && preferences.timer != .off && countdownTask == nil {
+            startCountdownCapture(seconds: preferences.timer.rawValue)
+            return
+        }
+
         switch captureMode {
         case .photo:
-            capturePhoto()
+            capturePhotoWithOptionalRingLight()
         case .video:
             if isRecording {
                 stopVideoRecording()
             } else {
                 startVideoRecording()
             }
+        }
+    }
+
+    private func capturePhotoWithOptionalRingLight() {
+        if currentPosition == .front && isFlashOn {
+            // Front-camera soft screen flash (Aura / Selfie Ring Light)
+            isSelfieRingLightOn = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.capturePhoto()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                    self?.isSelfieRingLightOn = false
+                }
+            }
+        } else {
+            capturePhoto()
         }
     }
 
@@ -262,12 +332,12 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func startCountdownCapture() {
+    func startCountdownCapture(seconds: Int = 3) {
         guard countdownTask == nil, !isRecording else { return }
         activeCountdownRunning = true
         countdownTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            for n in [3, 2, 1] {
+            for n in stride(from: seconds, through: 1, by: -1) {
                 self.countdownValue = n
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 try? await Task.sleep(nanoseconds: 950_000_000)
@@ -277,7 +347,7 @@ final class CameraManager: NSObject, ObservableObject {
             self.activeCountdownRunning = false
             self.countdownTask = nil
             if !Task.isCancelled {
-                self.handleShutterAction()
+                self.handleShutterAction(bypassTimer: true)
             }
         }
     }
@@ -293,8 +363,6 @@ final class CameraManager: NSObject, ObservableObject {
             guard let self else { return }
             let res = self.videoResolution
             let fps = self.videoFPS.rawValue
-
-            // Portrait output dimensions (width < height) matching active stream
             let width = Int(res.targetHeight)
             let height = Int(res.targetWidth)
 
@@ -370,11 +438,7 @@ final class CameraManager: NSObject, ObservableObject {
             addAudio()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { granted in
-                if granted {
-                    addAudio()
-                } else {
-                    DispatchQueue.main.async { completion() }
-                }
+                if granted { addAudio() } else { DispatchQueue.main.async { completion() } }
             }
         default:
             DispatchQueue.main.async { completion() }
@@ -390,6 +454,34 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    private func applyVideoStabilization(enabled: Bool) {
+        guard let conn = videoOutput.connection(with: .video), conn.isVideoStabilizationSupported else { return }
+        conn.preferredVideoStabilizationMode = enabled ? .cinematic : .off
+    }
+
+    private func updateZoomMetadata(for device: AVCaptureDevice) {
+        if device.position == .back,
+           device.isVirtualDevice,
+           let firstSwitch = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+            switchOverZoomFactor = CGFloat(truncating: firstSwitch)
+            DispatchQueue.main.async { self.hasUltraWide = true }
+        } else {
+            switchOverZoomFactor = 1.0
+            DispatchQueue.main.async { self.hasUltraWide = false }
+        }
+    }
+
+    private func resetToOneX(on device: AVCaptureDevice) {
+        let oneX = switchOverZoomFactor
+        let clamped = max(device.minAvailableVideoZoomFactor, min(device.maxAvailableVideoZoomFactor, oneX))
+        try? device.lockForConfiguration()
+        device.videoZoomFactor = clamped
+        device.unlockForConfiguration()
+        DispatchQueue.main.async {
+            self.currentDisplayZoom = 1.0
+        }
+    }
+
     private func reconfigureFormatForCurrentMode() {
         let mode = captureMode
         let res = videoResolution
@@ -402,6 +494,7 @@ final class CameraManager: NSObject, ObservableObject {
             self.session.beginConfiguration()
             self.applyFormat(for: device, mode: mode, resolution: res, fps: fps)
             self.updateOutputOrientation(position: device.position)
+            self.applyVideoStabilization(enabled: self.preferences.cinematicStabilization)
             self.session.commitConfiguration()
         }
     }
@@ -419,7 +512,6 @@ final class CameraManager: NSObject, ObservableObject {
             return
         }
 
-        // Video mode: pick the best matching format supporting desired resolution & FPS
         let targetW = resolution.targetWidth
         let targetH = resolution.targetHeight
         let targetFPS = Double(fps.rawValue)
@@ -432,7 +524,6 @@ final class CameraManager: NSObject, ObservableObject {
             return dims.width >= targetW && dims.height >= targetH && supportsFPS
         }
 
-        // Prefer the smallest format that still meets or exceeds target resolution
         let chosen = matchingFormats.min { a, b in
             let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
             let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
@@ -452,13 +543,12 @@ final class CameraManager: NSObject, ObservableObject {
         do {
             try device.lockForConfiguration()
             device.activeFormat = format
-            if let range = format.videoSupportedFrameRateRanges.first(where: {
+            if format.videoSupportedFrameRateRanges.contains(where: {
                 $0.minFrameRate <= targetFPS && targetFPS <= $0.maxFrameRate
             }) {
                 let duration = CMTime(value: 1, timescale: CMTimeScale(Int(targetFPS)))
                 device.activeVideoMinFrameDuration = duration
                 device.activeVideoMaxFrameDuration = duration
-                _ = range
             }
             device.unlockForConfiguration()
         } catch {
@@ -508,6 +598,7 @@ final class CameraManager: NSObject, ObservableObject {
                 let startPosition = device.position
                 self.session.addInput(input)
                 self.currentDeviceInput = input
+                self.updateZoomMetadata(for: device)
 
                 self.videoOutput.alwaysDiscardsLateVideoFrames = true
                 self.videoOutput.videoSettings = [
@@ -530,6 +621,8 @@ final class CameraManager: NSObject, ObservableObject {
 
                 self.applyFormat(for: device, mode: mode, resolution: res, fps: fps)
                 self.updateOutputOrientation(position: startPosition)
+                self.applyVideoStabilization(enabled: self.preferences.cinematicStabilization)
+                self.resetToOneX(on: device)
                 self.session.commitConfiguration()
                 self.isConfigured = true
 
@@ -545,17 +638,24 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func bestCamera(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+        if position == .back {
+            // Prefer dual-wide on iPhone 13 so 0.5x Ultra-Wide & 1x Wide work seamlessly!
+            if let dualWide = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) {
+                return dualWide
+            }
+        }
         if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) {
             return device
         }
         return AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .builtInDualWideCamera, .builtInDualCamera],
+            deviceTypes: [.builtInDualWideCamera, .builtInWideAngleCamera, .builtInDualCamera],
             mediaType: .video,
             position: position
         ).devices.first
     }
 
     private func updateOutputOrientation(position: AVCaptureDevice.Position) {
+        let shouldMirrorFront = preferences.mirrorFrontSave
         if let videoConnection = videoOutput.connection(with: .video) {
             if videoConnection.isVideoOrientationSupported {
                 videoConnection.videoOrientation = .portrait
@@ -569,7 +669,7 @@ final class CameraManager: NSObject, ObservableObject {
                 photoConnection.videoOrientation = .portrait
             }
             if photoConnection.isVideoMirroringSupported {
-                photoConnection.isVideoMirrored = (position == .front)
+                photoConnection.isVideoMirrored = (position == .front) && shouldMirrorFront
             }
         }
     }
@@ -651,16 +751,14 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
         autoreleasepool {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             let rawCI = CIImage(cvPixelBuffer: pixelBuffer)
-            latestVideoSize = rawCI.extent.size
 
-            // Palm detection for 3-second timer
             if activePalmEnabled && !activeCountdownRunning && !videoRecorder.isRecording {
                 palmFrameCounter += 1
                 if palmFrameCounter % 4 == 0 {
                     if palmDetector.detectOpenPalm(in: rawCI) {
                         DispatchQueue.main.async { [weak self] in
                             self?.showToast("Palm detected — 3s timer!")
-                            self?.startCountdownCapture()
+                            self?.startCountdownCapture(seconds: 3)
                         }
                     }
                 }
@@ -669,7 +767,6 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
             let settings = activeBeautySettings
             let processed = beautyProcessor.process(image: rawCI, settings: settings, isStillCapture: false)
 
-            // Write filtered GPU frame directly into VideoRecorder when recording
             if videoRecorder.isRecording {
                 let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
                 videoRecorder.appendVideoFrame(
@@ -679,7 +776,6 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate, AVCapture
                 )
             }
 
-            // Apply selected aspect ratio crop for preview in Photo mode
             let previewCI = (activeCaptureMode == .photo)
                 ? beautyProcessor.cropToAspectRatio(processed, ratio: activeAspectRatio)
                 : processed
