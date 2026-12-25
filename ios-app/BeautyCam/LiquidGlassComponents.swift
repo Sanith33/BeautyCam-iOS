@@ -3,7 +3,7 @@ import UIKit
 
 // MARK: - Optical Partial-Blur Backdrop (clearer than muddy dark .ultraThinMaterial)
 
-private final class PartialBlurUIView: UIVisualEffectView {
+final class PartialBlurUIView: UIVisualEffectView {
     private let blurStyle: UIBlurEffect.Style
     private let blurIntensity: CGFloat
     private var animator: UIViewPropertyAnimator?
@@ -22,7 +22,9 @@ private final class PartialBlurUIView: UIVisualEffectView {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.setupAnimator()
+            Task { @MainActor [weak self] in
+                self?.setupAnimator()
+            }
         }
     }
 
