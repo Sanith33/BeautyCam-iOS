@@ -65,6 +65,7 @@ final class FaceBeautyProcessor {
                 isEnabled: settings.isEnabled ? 1.0 : 0.0,
                 smoothAmount: settings.skinSmoothing,
                 blemishAmount: settings.blemishRemoval,
+                skinToneAmount: settings.skinTone,
                 whitenAmount: settings.whitening,
                 rosyAmount: settings.rosyTone,
                 thinFaceAmount: settings.thinFace,
@@ -73,8 +74,7 @@ final class FaceBeautyProcessor {
                 eyeEnlargeAmount: settings.eyeEnlarge,
                 noseSlimAmount: settings.noseSlim,
                 detailAmount: settings.detailSharpen,
-                pad0: 0,
-                pad1: 0
+                portraitLightMode: settings.portraitLight.rawValue
             )
 
             if let beautyOut = engine.process(ciImage: output, ciContext: context, faces: lastFaces, params: params) {
@@ -88,6 +88,29 @@ final class FaceBeautyProcessor {
         }
 
         return output.cropped(to: extent)
+    }
+
+    /// Center-crops a CIImage to the requested portrait aspect ratio (4:3, 16:9, 1:1, or Full).
+    func cropToAspectRatio(_ image: CIImage, ratio: PhotoAspectRatio) -> CIImage {
+        guard let targetWOverH = ratio.portraitWidthOverHeight else { return image }
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else { return image }
+
+        let currentRatio = extent.width / extent.height
+        let cropRect: CGRect
+        if currentRatio > targetWOverH {
+            let newWidth = extent.height * targetWOverH
+            let xOffset = extent.origin.x + (extent.width - newWidth) * 0.5
+            cropRect = CGRect(x: xOffset, y: extent.origin.y, width: newWidth, height: extent.height)
+        } else {
+            let newHeight = extent.width / targetWOverH
+            let yOffset = extent.origin.y + (extent.height - newHeight) * 0.5
+            cropRect = CGRect(x: extent.origin.x, y: yOffset, width: extent.width, height: newHeight)
+        }
+
+        return image
+            .cropped(to: cropRect.integral)
+            .transformed(by: CGAffineTransform(translationX: -cropRect.integral.origin.x, y: -cropRect.integral.origin.y))
     }
 
     private func detectFaceUniforms(in image: CIImage) -> [MetalFaceUniform] {

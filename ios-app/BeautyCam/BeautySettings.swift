@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// All 18 real 512x512 LUT color filters extracted from base.apk, plus Original.
@@ -24,7 +25,6 @@ enum CameraFilterPreset: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// Filename (without .png) inside `LUTs/` bundle folder.
     var lutResourceName: String? {
         switch self {
         case .normal: return nil
@@ -50,7 +50,104 @@ enum CameraFilterPreset: String, CaseIterable, Identifiable {
     }
 }
 
-/// Real-time Face Beauty parameters applied to BOTH Front and Back cameras.
+/// 6 Vivo Portrait Lighting modes + Off (GPU-accelerated in Metal for Front & Back cameras).
+enum PortraitLightMode: Int32, CaseIterable, Identifiable {
+    case off = 0
+    case natural = 1
+    case studio = 2
+    case stereo = 3
+    case loop = 4
+    case rainbow = 5
+    case monochromeBG = 6
+
+    var id: Int32 { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .natural: return "Natural"
+        case .studio: return "Studio"
+        case .stereo: return "Stereo"
+        case .loop: return "Loop"
+        case .rainbow: return "Rainbow"
+        case .monochromeBG: return "Mono BG"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .off: return "circle.slash"
+        case .natural: return "sun.min"
+        case .studio: return "sun.max.fill"
+        case .stereo: return "circle.lefthalf.filled"
+        case .loop: return "circle.dashed"
+        case .rainbow: return "rainbow"
+        case .monochromeBG: return "person.crop.rectangle"
+        }
+    }
+}
+
+/// Photo aspect ratio options (applied to both preview & saved photo).
+enum PhotoAspectRatio: String, CaseIterable, Identifiable {
+    case ratio4x3 = "4:3"
+    case ratio16x9 = "16:9"
+    case ratio1x1 = "1:1"
+    case full = "Full"
+
+    var id: String { rawValue }
+
+    /// Portrait width/height ratio (width ÷ height). Nil = keep full sensor frame.
+    var portraitWidthOverHeight: CGFloat? {
+        switch self {
+        case .ratio4x3: return 3.0 / 4.0
+        case .ratio16x9: return 9.0 / 16.0
+        case .ratio1x1: return 1.0
+        case .full: return 9.0 / 19.5 // iPhone 13 full display ratio
+        }
+    }
+}
+
+enum CaptureMode: String, CaseIterable, Identifiable {
+    case photo = "Photo"
+    case video = "Video"
+    var id: String { rawValue }
+}
+
+enum VideoResolution: String, CaseIterable, Identifiable {
+    case p720 = "720p"
+    case p1080 = "1080p"
+    case p4K = "4K"
+
+    var id: String { rawValue }
+
+    /// Landscape dimensions returned by AVCaptureDevice.Format (height is shorter side).
+    var targetWidth: Int32 {
+        switch self {
+        case .p720: return 1280
+        case .p1080: return 1920
+        case .p4K: return 3840
+        }
+    }
+
+    var targetHeight: Int32 {
+        switch self {
+        case .p720: return 720
+        case .p1080: return 1080
+        case .p4K: return 2160
+        }
+    }
+}
+
+enum VideoFPS: Int, CaseIterable, Identifiable {
+    case fps24 = 24
+    case fps30 = 30
+    case fps60 = 60
+
+    var id: Int { rawValue }
+    var label: String { "\(rawValue)" }
+}
+
+/// Real-time Face Beauty parameters applied to BOTH Front and Back cameras (Photos & Video).
 struct BeautySettings: Equatable {
     var isEnabled: Bool = true
 
@@ -59,26 +156,31 @@ struct BeautySettings: Equatable {
     var skinSmoothing: Float = 0.55
     /// 0.0 ... 1.0 face blemish & spot removal
     var blemishRemoval: Float = 0.45
-    /// 0.0 ... 1.0 skin-only brightening / whitening
-    var whitening: Float = 0.25
+    /// 0.0 ... 1.0 fair / luminous skin tone correction (neutralizes iPhone brownish cast, protects eyes/brows!)
+    var skinTone: Float = 0.30
+    /// 0.0 ... 1.0 gentle skin-only brightening (protects eyes/brows from turning dark)
+    var whitening: Float = 0.20
     /// 0.0 ... 1.0 rosy / warm peach skin tone
     var rosyTone: Float = 0.15
     /// 0.0 ... 1.0 crisp detail & texture preservation (eyes, brows, beard, hair)
-    var detailSharpen: Float = 0.50
+    var detailSharpen: Float = 0.45
 
-    // Shape tab (Vivo-style independent controls)
-    /// 0.0 ... 1.0 Thin face — narrows face smoothly from both sides (cheeks & temples)
+    // Shape tab (Vivo-style independent controls with user caps)
+    /// 0.0 ... 0.04 (0–4) Thin face
     var thinFace: Float = 0.02
-    /// 0.0 ... 1.0 Face reshape — sculpts jawline & lower cheeks into a crisp V-line
+    /// 0.0 ... 0.04 (0–4) Face reshape (jawline V-line)
     var faceReshape: Float = 0.02
-    /// -1.0 ... 1.0 Jaw / Chin — negative elongates chin, positive lifts & shortens chin
+    /// -0.02 ... 0.02 (-2 to +2) Jaw / Chin
     var jaw: Float = 0.0
-    /// 0.0 ... 1.0 Eye enlarge (via Vision landmarks)
+    /// 0.0 ... 0.15 (0–15) Eye enlarge
     var eyeEnlarge: Float = 0.15
-    /// 0.0 ... 1.0 Nose slim (via Vision nose landmark)
+    /// 0.0 ... 0.15 (0–15) Nose slim
     var noseSlim: Float = 0.15
 
-    // Filter tab
+    // Portrait Lighting (6 Vivo modes)
+    var portraitLight: PortraitLightMode = .off
+
+    // Filter tab (18 real APK LUTs)
     var filter: CameraFilterPreset = .normal
     var filterIntensity: Float = 0.85
 
@@ -86,14 +188,16 @@ struct BeautySettings: Equatable {
         isEnabled = true
         skinSmoothing = 0.55
         blemishRemoval = 0.45
-        whitening = 0.25
+        skinTone = 0.30
+        whitening = 0.20
         rosyTone = 0.15
-        detailSharpen = 0.50
+        detailSharpen = 0.45
         thinFace = 0.02
         faceReshape = 0.02
         jaw = 0.0
         eyeEnlarge = 0.15
         noseSlim = 0.15
+        portraitLight = .off
         filter = .normal
         filterIntensity = 0.85
     }
